@@ -31,7 +31,7 @@ use git_sfs_core::{Cancel, Error, Result};
 
 use crate::cli::{
     AddArgs, CacheCommand, Cli, Command, DoctorArgs, ImportArgs, InitArgs, MvArgs, PullArgs,
-    PushArgs, RemotesArgs, SelfCommand, SetupArgs, StatusArgs, VerifyArgs,
+    PushArgs, RemotesArgs, SetupArgs, StatusArgs, VerifyArgs,
 };
 use crate::progress::{ProgressRemote, ProgressRepo, ProgressStore, with_spinner};
 use crate::reporting::{self, RenderMode};
@@ -54,13 +54,6 @@ pub fn dispatch(cli: &Cli, command: &Command, cancel: &Cancel) -> Result<()> {
         Command::Push(args) => run_push(cli, args, cancel),
         Command::Pull(args) => run_pull(cli, args, cancel),
         Command::Doctor(args) => run_doctor(cli, args, cancel),
-        Command::SelfCmd(SelfCommand::Update(args)) => {
-            if args.pre {
-                crate::self_update::run_including_prereleases(cli.global.quiet)
-            } else {
-                crate::self_update::run(cli.global.quiet)
-            }
-        }
         Command::LlmsTxt => print_llms_txt(),
     }
 }

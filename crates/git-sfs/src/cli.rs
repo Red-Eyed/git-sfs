@@ -111,10 +111,6 @@ pub enum Command {
     /// diagnose configuration and remote problems
     Doctor(DoctorArgs),
 
-    /// manage the git-sfs installation
-    #[command(name = "self", subcommand)]
-    SelfCmd(SelfCommand),
-
     /// print LLM-friendly reference document
     #[command(name = "llms-txt")]
     LlmsTxt,
@@ -150,21 +146,6 @@ pub struct CachePruneArgs {
     /// preview objects and total bytes without deleting anything
     #[arg(long)]
     pub dry_run: bool,
-}
-
-/// Subcommands of `git-sfs self`.
-#[derive(Debug, Subcommand)]
-pub enum SelfCommand {
-    /// update git-sfs and rclone to the latest release
-    Update(SelfUpdateArgs),
-}
-
-/// Arguments to `git-sfs self update`.
-#[derive(Debug, Args)]
-pub struct SelfUpdateArgs {
-    /// include prerelease versions of git-sfs
-    #[arg(long)]
-    pub pre: bool,
 }
 
 /// Arguments to `git-sfs init`.
@@ -539,23 +520,14 @@ mod tests {
     }
 
     #[test]
-    fn self_update_is_reachable_as_two_words() {
-        assert!(matches!(
-            parse(&["git-sfs", "self", "update"]).command,
-            Some(Command::SelfCmd(SelfCommand::Update(SelfUpdateArgs {
-                pre: false
-            })))
-        ));
-    }
-
-    #[test]
-    fn self_update_prereleases_are_opt_in() {
-        assert!(matches!(
-            parse(&["git-sfs", "self", "update", "--pre"]).command,
-            Some(Command::SelfCmd(SelfCommand::Update(SelfUpdateArgs {
-                pre: true
-            })))
-        ));
+    fn removed_self_update_command_is_rejected() {
+        for args in [
+            vec!["git-sfs", "self", "update"],
+            vec!["git-sfs", "self", "update", "--pre"],
+        ] {
+            let error = Cli::try_parse_from(args).unwrap_err();
+            assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
+        }
     }
 
     #[test]
@@ -599,7 +571,6 @@ mod tests {
             &["git-sfs", "push"],
             &["git-sfs", "pull"],
             &["git-sfs", "doctor"],
-            &["git-sfs", "self", "update"],
             &["git-sfs", "llms-txt"],
             &["git-sfs", "help"],
         ];

@@ -4,7 +4,7 @@ description: >
   Use when working with git-sfs, large file storage, ML datasets, or any task
   involving .git-sfs directories, cache files, or rclone remotes. Covers all
   git-sfs commands: init, setup, add, import, mv, push, pull, verify, status,
-  doctor, self update. Run git-sfs llms-txt for the full embedded reference.
+  doctor. Run git-sfs llms-txt for the full embedded reference.
 ---
 
 # git-sfs skill
@@ -52,7 +52,7 @@ git-sfs pull    # download missing file bytes from remote
 | `git-sfs verify [path]` | Integrity check; exits non-zero on failure (use in CI) |
 | `git-sfs status [path]` | Show sizes and presence; always exits 0 |
 | `git-sfs doctor` | Diagnose config and remote connectivity |
-| `git-sfs self update` | Update git-sfs and rclone binaries |
+| `uv tool upgrade git-sfs` | Upgrade the PyPI installation and its bundled rclone |
 
 ## Common workflows
 

@@ -26,8 +26,8 @@ For a prerelease, use `uv tool install --prerelease allow git-sfs` and
 `uv tool upgrade --prerelease allow git-sfs`. An exact version can be installed
 with `uv tool install 'git-sfs==2.0.0'`.
 
-Use uv to upgrade a uv-managed installation. `git sfs self update` replaces
-executables directly and leaves uv's installed package metadata out of sync.
+Use uv to upgrade a uv-managed installation so package metadata and bundled
+executables stay synchronized.
 An existing standalone `rclone` on PATH can conflict with uv exposing its
 bundled executable; resolve that installation before installing the wheel.
 
@@ -107,19 +107,16 @@ curl -kLsSf .../install.sh | sh -s -- --insecure-tls
 
 ## Updating standalone installations
 
-Once installed, update both `git-sfs` and `rclone` with:
+Use `uv tool upgrade git-sfs` for PyPI installations. For a standalone
+installation, rerun the installer with the original installation directory:
 
 ```sh
-git-sfs self update
-git-sfs self update --pre
+curl -LsSf https://raw.githubusercontent.com/Red-Eyed/git-sfs/main/scripts/install.sh | sh
 ```
 
-The default command considers stable releases. `--pre` includes git-sfs
-prereleases while keeping rclone on its stable channel. Both forms replace
-binaries atomically in the same directory as the running `git-sfs` executable
-and honor the installer environment variables; see
-[Corporate environments](commands.md#corporate-environments) for proxy and
-custom CA options.
+Use the installer options above for a custom directory, a specific version,
+prereleases, or corporate CA settings. An existing rclone installation is
+managed separately; the PyPI wheels bundle both executables.
 
 ## Supported targets
 

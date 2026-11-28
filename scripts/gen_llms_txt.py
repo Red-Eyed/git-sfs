@@ -74,14 +74,6 @@ def build() -> str:
 
     quick_start = extract_section(readme, "Quick start")
 
-    # Strip leading preamble from corporate-environments table, keep only the table.
-    corp_env_raw = extract_section(commands_doc, "Corporate environments", level=3)
-    corp_env_lines = corp_env_raw.splitlines()
-    table_start = next(
-        (i for i, line in enumerate(corp_env_lines) if line.startswith("|")), 0
-    )
-    env_table = "\n".join(corp_env_lines[table_start:])
-
     commands_table = """\
 | Command | Synopsis | Description |
 |---------|----------|-------------|
@@ -98,7 +90,6 @@ def build() -> str:
 | `push` | `git-sfs push [-r NAME] [--skip-missing] [path]` | Upload cached files to remote |
 | `pull` | `git-sfs pull [-r NAME] [--verify] [path]` | Download missing files from remote |
 | `doctor` | `git-sfs doctor [-r NAME]` | Diagnose configuration and remote problems |
-| `self update` | `git-sfs self update [--pre]` | Update git-sfs and rclone; optionally include git-sfs prereleases |
 | `llms-txt` | `git-sfs llms-txt` | Print this document |"""
 
     sections = [
@@ -141,8 +132,6 @@ def build() -> str:
             "2. .git-sfs/cache symlink (written by git-sfs setup)\n"
             "```"
         ),
-        "## Environment variables",
-        env_table,
         "## Concepts",
         bump_headings(concepts, by=1),
         "## Configuration reference",

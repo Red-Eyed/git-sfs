@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cross-version state handoff invariants.
 
-Users self-update forward, but stable state must remain legible to supported
+Users upgrade forward, but stable state must remain legible to supported
 binaries. The invariant is nearly free given the stable cache, remote, lock, and
 config layouts, and stating it as an invariant makes it testable rather than
 incidental.
@@ -61,6 +61,7 @@ def run(context: dict, binary: Binary, args: list[str]) -> subprocess.CompletedP
         env=env,
         capture_output=True,
         text=True,
+        check=False,
     )
 
 

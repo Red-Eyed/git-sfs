@@ -70,14 +70,11 @@ is the correctness play here, not a compromise of it.
 | Errors | `thiserror` + `anyhow` | Typed in core, ergonomic in the binary |
 | JSON | `serde_json` | Frozen output shapes + rclone `lsjson` parsing |
 | Semver | `semver` | Correct prerelease handling |
-| HTTP | `ureq` + rustls, **not** native-tls | Sync-native; keeps Linux release artifacts statically linkable |
 
 Audit *what* is pulled in, since this project ships binaries to user machines
-via `self update` and verifies SHA-256 of every download. `cargo-deny` belongs
+through prebuilt wheels and standalone archives. `cargo-deny` belongs
 in CI for advisories and licenses once the dependency set stabilizes enough to
 be worth pinning.
-
-`self update`'s download-verify-replace path is the one exception to "use a crate": it stays hand-written even though `self_update` exists, because that is the path where a compromised dependency means arbitrary code execution on user machines.
 
 ## Commands
 

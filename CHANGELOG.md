@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.0.3
+
+### Backwards Incompatible Changes
+
+- Remove `git-sfs self update` and its HTTP/archive dependencies. Upgrade PyPI
+  installations with `uv tool upgrade git-sfs` so package metadata and both
+  bundled executables stay synchronized. Standalone installations can rerun
+  the installer.
+
 ## v2.0.2
 
 ### Improvements

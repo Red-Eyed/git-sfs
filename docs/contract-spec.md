@@ -182,5 +182,6 @@ git-sfs-<tag>-linux-arm64.tar.gz
 `<tag>` is a semantic release tag with a leading `v`, including prerelease
 forms such as `v2.0.0-rc.1`.
 
-`SHA256SUMS` accompanies every release and is verified before `self update`
-replaces an installed binary.
+`SHA256SUMS` accompanies every release. The standalone installer verifies the
+archive checksum before installing the binary. PyPI installations are upgraded
+through the package manager, for example with `uv tool upgrade git-sfs`.

@@ -17,17 +17,13 @@ git-sfs-core.workspace = true
 camino.workspace = true
 clap.workspace = true
 ctrlc.workspace = true
-flate2.workspace = true
-hex.workspace = true
 indicatif.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-semver.workspace = true
-sha2.workspace = true
-tar.workspace = true
 tempfile.workspace = true
-ureq.workspace = true
-zip.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
 
 [lints]
 workspace = true
