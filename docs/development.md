@@ -78,8 +78,10 @@ cannot substitute its bundled executables for the selected test tools.
 
 The Linux Coverage workflow runs the same script, shows the measured line
 coverage in its run summary, and attaches a `coverage-report` artifact. The
-README coverage badge links to these runs; it reports workflow status rather
-than a coverage percentage. This measures executed Rust code, including the
+README coverage badge shows the measured percentage from the latest successful
+`main` run, rounded to two decimal places, and links to these reports. A separate
+job publishes `coverage.svg` on the `coverage-badge` branch; pull requests cannot
+update it. This measures executed Rust code, including the
 CLI exercised by the harnesses. It does not measure shell/Python source.
 The harness assertions verify safety; line coverage shows which Rust paths
 they exercised. Storage tests also inject publication, directory-sync, and

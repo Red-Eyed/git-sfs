@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.9
+
+### Documentation
+
+- Show measured Rust line coverage in the README badge and refresh it after
+  successful main-branch coverage runs without requiring Codecov.
+
 ## v2.0.8
 
 ### Documentation
