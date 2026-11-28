@@ -78,25 +78,21 @@ cannot substitute its bundled executables for the selected test tools.
 
 The Linux Coverage workflow runs the same script, shows the measured line
 coverage in its run summary, and attaches a `coverage-report` artifact. The
-README coverage badge shows the measured percentage from the latest successful
-`main` run, rounded to two decimal places, and links to these reports. A separate
-job publishes `coverage.svg` on the `coverage-badge` branch; pull requests cannot
-update it. This measures executed Rust code, including the
-CLI exercised by the harnesses. It does not measure shell/Python source.
+README coverage badge is served by Codecov and links to its coverage browser,
+using reports uploaded through GitHub OIDC on each run. This measures executed
+Rust code, including the CLI exercised by the harnesses. It does not measure
+shell/Python source.
 The harness assertions verify safety; line coverage shows which Rust paths
 they exercised. Storage tests also inject publication, directory-sync, and
 cross-device copy failures and check source preservation and retry behavior.
 Coverage has no percentage gate while the baseline is being established.
 
-Codecov upload is optional. To enable it, install the
-[Codecov GitHub app](https://github.com/apps/codecov) with access to this
-repository and set the repository Actions variable `CODECOV_ENABLED` to
-`true`. The workflow uses GitHub OIDC, so no upload token is needed. Upload
-failures then fail the Coverage workflow; the downloadable report remains
-available. Codecov project and patch statuses are informational, and pull
-request comments are disabled. After the first successful upload, a measured
-percentage badge is available at
-`https://codecov.io/gh/Red-Eyed/git-sfs/branch/main/graph/badge.svg`.
+Codecov uploads are enabled on every coverage run and upload failures fail
+that run. GitHub OIDC authenticates uploads without a stored token; the job
+has `id-token: write` permission. The Codecov GitHub app must have repository
+access. The downloadable report remains available if an upload fails.
+Codecov project and patch statuses are informational, and pull request comments
+are disabled.
 
 ## Release Snapshot
 

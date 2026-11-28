@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.10
+
+### Documentation
+
+- Use the Codecov-hosted coverage badge and automatic OIDC uploads, matching
+  DatasetRT, and remove the custom SVG renderer and badge publishing job.
+
 ## v2.0.9
 
 ### Documentation

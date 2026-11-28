@@ -1,7 +1,7 @@
 # git-sfs
 
 [![CI](https://github.com/Red-Eyed/git-sfs/actions/workflows/ci.yml/badge.svg)](https://github.com/Red-Eyed/git-sfs/actions/workflows/ci.yml)
-[![Coverage](https://raw.githubusercontent.com/Red-Eyed/git-sfs/coverage-badge/coverage.svg)](https://github.com/Red-Eyed/git-sfs/actions/workflows/coverage.yml)
+[![Coverage](https://codecov.io/gh/Red-Eyed/git-sfs/branch/main/graph/badge.svg)](https://codecov.io/gh/Red-Eyed/git-sfs)
 [![PyPI](https://img.shields.io/pypi/v/git-sfs)](https://pypi.org/project/git-sfs/)
 [![Docs](https://img.shields.io/badge/docs-reference-blue)](docs/README.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
