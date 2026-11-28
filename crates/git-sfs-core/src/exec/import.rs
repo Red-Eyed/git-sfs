@@ -34,6 +34,8 @@ use crate::ports::{Store, StoreError, hash_file};
 /// One file `import` finished ingesting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportedFile {
+    /// Logical cached size in bytes.
+    pub size: u64,
     /// The external path that was hashed and cached (after resolving any
     /// `-L`-followed symlink).
     pub src: Utf8PathBuf,
@@ -352,14 +354,14 @@ pub fn execute_import(
         unrepresentable: plan.unrepresentable,
         ..ImportOutcome::default()
     };
-    let mut hashes: BTreeMap<Utf8PathBuf, Sha256> = BTreeMap::new();
+    let mut hashes: BTreeMap<Utf8PathBuf, (Sha256, u64)> = BTreeMap::new();
 
     for pair in plan.pairs {
         if cancel.is_canceled() {
             return Err(ImportFailure::new(outcome, ImportError::Canceled));
         }
 
-        let hash = match hashes.get(&pair.key) {
+        let (hash, size) = match hashes.get(&pair.key) {
             Some(&hash) => hash,
             None => match import_one(store, &repo, &pair.src, options.move_source, cancel) {
                 Ok(hash) => {
@@ -377,6 +379,7 @@ pub fn execute_import(
             src: pair.src,
             dst: pair.dst,
             hash,
+            size,
         });
     }
 
@@ -410,7 +413,7 @@ fn import_one(
     src: &Utf8Path,
     move_source: bool,
     cancel: &Cancel,
-) -> Result<Sha256, ImportError> {
+) -> Result<(Sha256, u64), ImportError> {
     let hash = hash_file(src, cancel).map_err(|source| ImportError::Io {
         path: src.to_owned(),
         source,
@@ -432,7 +435,13 @@ fn import_one(
             hash,
         });
     }
-    Ok(hash)
+    let size = std::fs::metadata(cache_link_file(repo, hash))
+        .map_err(|source| ImportError::Io {
+            path: src.to_owned(),
+            source,
+        })?
+        .len();
+    Ok((hash, size))
 }
 
 /// Creates the destination symlink for `hash` at `dst`, making the object

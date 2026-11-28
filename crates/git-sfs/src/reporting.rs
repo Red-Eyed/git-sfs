@@ -6,8 +6,10 @@
 
 use serde::Serialize;
 
+use git_sfs_core::domain::size::humanize_bytes;
+
 use git_sfs_core::exec::add::AddOutcome;
-use git_sfs_core::exec::cache::CachePreview;
+use git_sfs_core::exec::cache::{CacheEviction, CachePreview};
 use git_sfs_core::exec::doctor::{DoctorReport, DoctorStatus};
 use git_sfs_core::exec::import::{ImportOutcome, ImportPlan};
 use git_sfs_core::exec::init::InitOutcome;
@@ -41,6 +43,11 @@ pub(crate) fn add_outcome(outcome: &AddOutcome, mode: RenderMode) {
         for line in add_success_lines(outcome) {
             println!("{line}");
         }
+        println!(
+            "{} file(s), {} total",
+            outcome.added.len(),
+            humanize_bytes(outcome.added.iter().map(|file| u128::from(file.size)).sum())
+        );
     }
     for line in unrepresentable_warnings(&outcome.unrepresentable) {
         eprintln!("{line}");
@@ -52,18 +59,26 @@ pub(crate) fn cache_preview(preview: &CachePreview, mode: RenderMode) {
         return;
     }
     for object in &preview.objects {
-        println!("would remove {} ({} bytes)", object.path, object.size);
+        println!(
+            "would remove {} ({})",
+            object.path,
+            humanize_bytes(u128::from(object.size))
+        );
     }
     println!(
-        "dry run: would evict {} object(s), {} bytes; no files removed",
+        "dry run: would evict {} object(s), {} total; no files removed",
         preview.objects.len(),
-        preview.total_bytes()
+        humanize_bytes(preview.total_bytes())
     );
 }
 
-pub(crate) fn cache_evicted(count: usize, mode: RenderMode) {
+pub(crate) fn cache_evicted(outcome: &CacheEviction, mode: RenderMode) {
     if mode.show_success() {
-        println!("cache: {count} object(s) evicted or already absent; symlinks preserved");
+        println!(
+            "cache: {} object(s) evicted or already absent, {} total; symlinks preserved",
+            outcome.count,
+            humanize_bytes(outcome.total_bytes)
+        );
     }
 }
 
@@ -81,6 +96,17 @@ pub(crate) fn import_outcome(outcome: &ImportOutcome, mode: RenderMode) {
         for line in import_success_lines(outcome) {
             println!("{line}");
         }
+        println!(
+            "{} file(s), {} total",
+            outcome.imported.len(),
+            humanize_bytes(
+                outcome
+                    .imported
+                    .iter()
+                    .map(|file| u128::from(file.size))
+                    .sum()
+            )
+        );
     }
     for line in unrepresentable_warnings(&outcome.unrepresentable) {
         eprintln!("{line}");
@@ -92,14 +118,16 @@ pub(crate) fn import_preview(plan: &ImportPlan, mode: RenderMode) {
         let action = if plan.moves_sources() { "move" } else { "copy" };
         for file in plan.files() {
             println!(
-                "would {action} {} -> {} ({} bytes)",
-                file.src, file.dst, file.size
+                "would {action} {} -> {} ({})",
+                file.src,
+                file.dst,
+                humanize_bytes(u128::from(file.size))
             );
         }
         println!(
-            "dry run: would {action} {} file(s), {} bytes; no files changed",
+            "dry run: would {action} {} file(s), {} total; no files changed",
             plan.files().len(),
-            plan.total_bytes()
+            humanize_bytes(plan.total_bytes())
         );
     }
     for line in unrepresentable_warnings(plan.unrepresentable()) {
@@ -127,19 +155,21 @@ pub(crate) fn push_outcome(outcome: &PushOutcome, mode: RenderMode) {
     for line in skipped_push_warning_lines(outcome) {
         eprintln!("{line}");
     }
-    if mode.show_success() && !outcome.uploaded.is_empty() {
+    if mode.show_success() {
         println!(
-            "push: uploaded {} file(s) to remote",
-            outcome.uploaded.len()
+            "push: uploaded {} file(s) to remote, {} total",
+            outcome.uploaded.len(),
+            humanize_bytes(outcome.total_bytes)
         );
     }
 }
 
 pub(crate) fn pull_outcome(outcome: &PullOutcome, mode: RenderMode) {
-    if mode.show_success() && !outcome.downloaded.is_empty() {
+    if mode.show_success() {
         println!(
-            "pull: downloaded {} file(s) from remote",
-            outcome.downloaded.len()
+            "pull: downloaded {} file(s) from remote, {} total",
+            outcome.downloaded.len(),
+            humanize_bytes(outcome.total_bytes)
         );
     }
 }
@@ -359,6 +389,7 @@ mod tests {
     fn add_success_lines_match_the_existing_human_shape() {
         let outcome = AddOutcome {
             added: vec![AddedFile {
+                size: 11,
                 path: Utf8PathBuf::from("data/blob.bin"),
                 hash: hash(),
             }],
@@ -382,6 +413,7 @@ mod tests {
                 .collect(),
         };
         let lines = skipped_push_warning_lines(&PushOutcome {
+            total_bytes: 0,
             uploaded: Vec::new(),
             skipped: vec![skipped],
         });

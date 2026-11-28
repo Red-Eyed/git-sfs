@@ -381,9 +381,17 @@ assert_import_batch_preview() {
     cd "$repo" || exit
     local preview
     preview="$("$INSTALL_DIR/git-sfs" import --dry-run --move "$outside/batch"/*.zip data/batch/)"
-    assert_contains "$preview" "would move $outside/batch/a.zip -> data/batch/a.zip (3 bytes)" "import preview shows first mapping"
-    assert_contains "$preview" "with spaces.zip -> data/batch/with spaces.zip (4 bytes)" "import preview preserves spaces"
-    assert_contains "$preview" '2 file(s), 7 bytes; no files changed' "import preview totals metadata sizes"
+    assert_contains "$preview" "would move $outside/batch/a.zip -> data/batch/a.zip (3 B)" "import preview shows first mapping"
+    assert_contains "$preview" "with spaces.zip -> data/batch/with spaces.zip (4 B)" "import preview preserves spaces"
+    assert_contains "$preview" '2 file(s), 7 B total; no files changed' "import preview totals metadata sizes"
+    local large_output
+    dd if=/dev/zero of="$outside/large.bin" bs=1536 count=1 2>/dev/null
+    large_output="$("$INSTALL_DIR/git-sfs" import --dry-run "$outside/large.bin" data/large.bin)"
+    assert_contains "$large_output" '(1.5 KiB)' "import preview humanizes individual sizes"
+    assert_contains "$large_output" '1 file(s), 1.5 KiB total' "import preview humanizes total"
+    large_output="$("$INSTALL_DIR/git-sfs" import "$outside/large.bin" data/large.bin)"
+    assert_contains "$large_output" '1 file(s), 1.5 KiB total' "import execution totals cached bytes"
+    rm data/large.bin
     [ ! -e data/batch ] || fail "import preview created destination directory"
     [ -f "$outside/batch/a.zip" ] || fail "import preview moved source"
     [ -f "$outside/batch/with spaces.zip" ] || fail "import preview moved spaced source"
@@ -453,8 +461,11 @@ scenario_cache_eviction() {
     printf 'shared bytes\n' > data/first.bin
     cp data/first.bin copy.bin
     printf 'orphan bytes\n' > orphan.bin
-    git_sfs add data copy.bin orphan.bin
-    git_sfs push
+    local output
+    output="$("$INSTALL_DIR/git-sfs" add data copy.bin orphan.bin)"
+    assert_contains "$output" '3 file(s), 39 B total' "add totals destination files"
+    output="$("$INSTALL_DIR/git-sfs" push)"
+    assert_contains "$output" '2 file(s) to remote, 26 B total' "push totals unique objects"
     local shared_hash orphan_hash target
     shared_hash="$(hash_from_link "$repo" data/first.bin)"
     orphan_hash="$(hash_from_link "$repo" orphan.bin)"
@@ -467,17 +478,19 @@ scenario_cache_eviction() {
     shared_size="$(wc -c < data/first.bin | tr -d ' ')"
     preview="$("$INSTALL_DIR/git-sfs" cache rm --dry-run data copy.bin)"
     assert_contains "$preview" "$shared_hash" "rm preview names selected object"
-    assert_contains "$preview" "1 object(s), $shared_size bytes; no files removed" "rm preview counts shared bytes once"
+    assert_contains "$preview" "1 object(s), $shared_size B total; no files removed" "rm preview counts shared bytes once"
     assert_eq "$(cat copy.bin)" 'shared bytes' "rm dry run preserves bytes"
     assert_eq "$(readlink data/first.bin)" "$target" "rm dry run preserves symlink"
     assert_eq "$(git_sfs cache rm --dry-run data copy.bin)" '' "quiet rm preview"
-    git_sfs cache rm data copy.bin
+    output="$("$INSTALL_DIR/git-sfs" cache rm data copy.bin)"
+    assert_contains "$output" '1 object(s) evicted or already absent, 13 B total' "eviction totals shared objects once"
     assert_symlink data/first.bin
     assert_symlink copy.bin
     assert_eq "$(readlink data/first.bin)" "$target" "eviction preserves target"
     [ ! -e "$(cache_file_for "$cache" "$shared_hash")" ] || fail "rm retained bytes"
     git_sfs cache rm data
-    git_sfs pull --verify data
+    output="$("$INSTALL_DIR/git-sfs" pull --verify data)"
+    assert_contains "$output" '1 file(s) from remote, 13 B total' "pull totals restored objects"
     assert_eq "$(cat copy.bin)" 'shared bytes' "pull restores shared object"
     [ -z "$(git status --porcelain)" ] || fail "cache rm changed tracked state"
     rm orphan.bin
@@ -486,7 +499,7 @@ scenario_cache_eviction() {
     orphan_size="$(wc -c < "$(cache_file_for "$cache" "$orphan_hash")" | tr -d ' ')"
     preview="$("$INSTALL_DIR/git-sfs" cache prune --dry-run)"
     assert_contains "$preview" "$orphan_hash" "prune preview names orphan"
-    assert_contains "$preview" "1 object(s), $orphan_size bytes; no files removed" "prune preview reports orphan size"
+    assert_contains "$preview" "1 object(s), $orphan_size B total; no files removed" "prune preview reports orphan size"
     [ -f "$(cache_file_for "$cache" "$orphan_hash")" ] || fail "prune dry run removed orphan"
     git_sfs cache prune
     [ ! -e "$(cache_file_for "$cache" "$orphan_hash")" ] || fail "prune retained orphan"
@@ -494,7 +507,7 @@ scenario_cache_eviction() {
     assert_eq "$(cat unstaged.bin)" 'unstaged bytes' "prune protects unstaged links"
     git_sfs cache prune
     preview="$("$INSTALL_DIR/git-sfs" cache prune --dry-run)"
-    assert_contains "$preview" "0 object(s), 0 bytes; no files removed" "empty prune preview"
+    assert_contains "$preview" "0 object(s), 0 B total; no files removed" "empty prune preview"
     git checkout "$revision" -- orphan.bin
     git_sfs pull --verify orphan.bin
     assert_eq "$(cat orphan.bin)" 'orphan bytes' "pull restores pruned history"

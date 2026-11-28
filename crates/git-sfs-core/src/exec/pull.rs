@@ -34,6 +34,8 @@ pub struct PullOptions {
 /// What `pull` completed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullOutcome {
+    /// Logical bytes across unique objects handled by this operation.
+    pub total_bytes: u128,
     /// Objects downloaded and accepted into the cache.
     pub downloaded: Vec<Sha256>,
 }
@@ -123,6 +125,7 @@ pub fn pull(
     let plan = plan_pull(&links, &cache_state.present);
     if plan.download.is_empty() {
         return Ok(PullOutcome {
+            total_bytes: 0,
             downloaded: Vec::new(),
         });
     }
@@ -153,8 +156,21 @@ pub fn pull(
     remote.copy_from_remote(&staged.files_dir, &rel_paths, cancel)?;
 
     let downloads = staged_objects(&staged.files_dir, &plan.download)?;
+    let mut total_bytes = 0u128;
+    for (_, path) in &downloads {
+        cancel.check().map_err(|_| StoreError::Canceled)?;
+        total_bytes += u128::from(
+            std::fs::metadata(path)
+                .map_err(|source| StoreError::Io {
+                    path: path.clone(),
+                    source,
+                })?
+                .len(),
+        );
+    }
     AdoptionExecutor::new(options.jobs)?.run(store, &downloads, options.verification, cancel)?;
     Ok(PullOutcome {
+        total_bytes,
         downloaded: plan.download,
     })
 }

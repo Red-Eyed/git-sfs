@@ -66,6 +66,15 @@ pub fn preview_prune(
     preview_selected(store, select_prune(repo, store, cancel)?, cancel)
 }
 
+/// Completed cache eviction, including already-absent objects in the count.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CacheEviction {
+    /// Selected objects removed or already absent.
+    pub count: usize,
+    /// Logical bytes present immediately before removal.
+    pub total_bytes: u128,
+}
+
 /// Evict objects referenced by files or directories, leaving every symlink intact.
 /// Paths are repository-relative, matching the other dataset commands.
 ///
@@ -80,7 +89,7 @@ pub fn rm(
     root: &Utf8Path,
     paths: &[Utf8PathBuf],
     cancel: &Cancel,
-) -> Result<usize> {
+) -> Result<CacheEviction> {
     remove_selected(store, select_rm(repo, root, paths, cancel)?, cancel)
 }
 
@@ -121,7 +130,7 @@ fn select_rm(
 /// Aborts before deletion if the reference scan or cache listing fails, or a
 /// symlink cannot be validated. Deletion failures and cancellation can leave
 /// a partially completed batch, with every remaining object's bytes intact.
-pub fn prune(repo: &impl Repo, store: &impl Store, cancel: &Cancel) -> Result<usize> {
+pub fn prune(repo: &impl Repo, store: &impl Store, cancel: &Cancel) -> Result<CacheEviction> {
     remove_selected(store, select_prune(repo, store, cancel)?, cancel)
 }
 
@@ -183,12 +192,18 @@ fn remove_selected(
     store: &impl Store,
     selected: BTreeSet<Sha256>,
     cancel: &Cancel,
-) -> Result<usize> {
+) -> Result<CacheEviction> {
+    let mut total_bytes = 0u128;
     for hash in &selected {
         cancel.check()?;
+        let size = store.object_size(*hash)?.unwrap_or(0);
         store.remove_object(*hash)?;
+        total_bytes += u128::from(size);
     }
-    Ok(selected.len())
+    Ok(CacheEviction {
+        count: selected.len(),
+        total_bytes,
+    })
 }
 
 #[cfg(test)]
@@ -253,6 +268,7 @@ mod tests {
                 &paths.iter().map(Utf8PathBuf::from).collect::<Vec<_>>(),
                 &Cancel::new(),
             )
+            .map(|outcome| outcome.count)
         }
     }
 
@@ -324,7 +340,9 @@ mod tests {
         );
         assert!(fixture.store.object_path(keep).exists());
         assert_eq!(
-            prune(&fixture.repo, &fixture.store, &Cancel::new()).unwrap(),
+            prune(&fixture.repo, &fixture.store, &Cancel::new())
+                .unwrap()
+                .count,
             preview.objects.len()
         );
         assert_eq!(
@@ -432,7 +450,9 @@ mod tests {
         std::fs::write(&unknown, "keep unknown entries").unwrap();
 
         assert_eq!(
-            prune(&fixture.repo, &fixture.store, &Cancel::new()).unwrap(),
+            prune(&fixture.repo, &fixture.store, &Cancel::new())
+                .unwrap()
+                .count,
             1
         );
         assert!(fixture.store.object_path(keep).exists());
@@ -440,7 +460,9 @@ mod tests {
         assert!(fixture.root.join("dangling").is_symlink());
         assert!(unknown.exists());
         assert_eq!(
-            prune(&fixture.repo, &fixture.store, &Cancel::new()).unwrap(),
+            prune(&fixture.repo, &fixture.store, &Cancel::new())
+                .unwrap()
+                .count,
             0
         );
     }

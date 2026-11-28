@@ -31,6 +31,8 @@ use crate::ports::{Repo, RepoError, Store, StoreError, hash_file};
 /// One file `add` finished converting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddedFile {
+    /// Logical cached size in bytes.
+    pub size: u64,
     /// Repo-relative path that was converted.
     pub path: Utf8PathBuf,
     /// The hash it is now tracked under.
@@ -238,6 +240,13 @@ fn add_one(
         });
     }
 
+    let size = std::fs::metadata(cache_link_file(repo, hash))
+        .map_err(|source| AddError::Io {
+            path: rel_path.to_owned(),
+            source,
+        })?
+        .len();
+
     let target =
         git_link_target(repo, &abs_path, hash).map_err(|source| AddError::NoRelativePath {
             path: rel_path.to_owned(),
@@ -256,6 +265,7 @@ fn add_one(
     })?;
 
     Ok(AddedFile {
+        size,
         path: rel_path.to_owned(),
         hash,
     })

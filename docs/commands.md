@@ -1,5 +1,12 @@
 # Commands
 
+Human-readable output uses binary size units (`B`, `KiB`, `MiB`, `GiB`, and
+larger), with one decimal above bytes. Summaries include total logical size;
+these are file lengths, not filesystem space reclaimed or network traffic.
+Add and import count each destination file; cache and remote operations count
+unique objects once. JSON retains exact numeric byte counts. Status totals
+include known sizes only; files with unknown sizes display `-`.
+
 Global flags may appear before or after the command name — both
 `git-sfs --verbose push` and `git-sfs push --verbose` work:
 

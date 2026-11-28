@@ -18,6 +18,8 @@ use crate::ports::{Remote, RemoteError, Repo, RepoError, ScannedEntry, Store, St
 /// What `push` completed or planned before any failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushOutcome {
+    /// Logical bytes across unique objects handled by this operation.
+    pub total_bytes: u128,
     /// Objects handed to the remote for upload.
     pub uploaded: Vec<Sha256>,
     /// Objects intentionally omitted under `--skip-missing`.
@@ -88,7 +90,19 @@ pub fn push(
     let links = tracked_links(repo.scan(scope, cancel)?);
     let present = verified_hashes(store, &links, cancel)?;
     let plan = plan_push(&links, &present, skip_missing)?;
+    let mut total_bytes = 0u128;
+    for hash in &plan.upload {
+        cancel
+            .check()
+            .map_err(|_| PushError::Store(StoreError::Canceled))?;
+        let size = store.object_size(*hash)?.ok_or_else(|| StoreError::Io {
+            path: store.object_path(*hash),
+            source: std::io::Error::from(std::io::ErrorKind::NotFound),
+        })?;
+        total_bytes += u128::from(size);
+    }
     let outcome = PushOutcome {
+        total_bytes,
         uploaded: plan.upload.clone(),
         skipped: plan.skipped,
     };
@@ -180,6 +194,7 @@ impl From<PlanPushError> for PushFailure {
 
 fn empty_outcome() -> PushOutcome {
     PushOutcome {
+        total_bytes: 0,
         uploaded: Vec::new(),
         skipped: Vec::new(),
     }

@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.1
+
+### Improvements
+
+- Show human-readable sizes consistently and include logical byte totals in
+  add, import, push, pull, and cache summaries. JSON retains exact byte counts.
+
 ## v2.0.0
 
 ### Highlights

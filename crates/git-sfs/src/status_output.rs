@@ -9,13 +9,18 @@ use git_sfs_core::exec::status::{
 use git_sfs_core::{Error, Result};
 use serde::Serialize;
 
+use git_sfs_core::domain::size::humanize_bytes;
+
 /// Prints a human-readable status report.
 pub fn print_text(report: &StatusReport, verbose: bool) {
     println!("tracked symlinks: {}", report.tracked);
     println!("unique files: {}", report.unique_files);
     println!("cached locally: {}", report.cached);
     println!("missing locally: {}", report.missing_local);
-    println!("total size: {}", humanize_bytes(report.total_size));
+    println!(
+        "total size: {}",
+        humanize_bytes(u128::from(report.total_size))
+    );
     if report.remote_checked {
         println!("on remote: {}", report.on_remote.unwrap_or(0));
         println!("unpushed: {}", report.unpushed.unwrap_or(0));
@@ -37,7 +42,7 @@ fn format_status_line(file: &StatusFile, remote_checked: bool, verbose: bool) ->
     let size = if file.size == status::SIZE_UNKNOWN {
         "-".to_owned()
     } else {
-        humanize_bytes(file.size as u64)
+        humanize_bytes(file.size as u128)
     };
     let mut line = format!(
         "{}: {} local={}",
@@ -153,24 +158,6 @@ fn remote_json(remote: &RemoteState) -> RemoteStateJson<'_> {
 fn remote_absence_reason_json(reason: RemoteAbsenceReason) -> RemoteAbsenceReasonJson {
     match reason {
         RemoteAbsenceReason::NotListed => RemoteAbsenceReasonJson::NotListed,
-    }
-}
-
-fn humanize_bytes(n: u64) -> String {
-    const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-    let mut value = n as f64;
-    let mut unit = UNITS[0];
-    for candidate in &UNITS[1..] {
-        if value < 1024.0 {
-            break;
-        }
-        value /= 1024.0;
-        unit = candidate;
-    }
-    if unit == "B" {
-        format!("{n} B")
-    } else {
-        format!("{value:.1} {unit}")
     }
 }
 

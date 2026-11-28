@@ -25,7 +25,7 @@ const REQUIRED_MARGIN_PERCENT: u64 = 110;
 /// The cache volume does not have enough free space for
 /// [`super::pull::plan_pull`]'s download set.
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
-#[error("insufficient disk space: need ~{needed_bytes} bytes, have {available_bytes} available")]
+#[error("insufficient disk space: need ~{}, have {} available", crate::domain::size::humanize_bytes(u128::from(*.needed_bytes)), crate::domain::size::humanize_bytes(u128::from(*.available_bytes)))]
 pub struct InsufficientDiskSpace {
     /// Bytes the selected objects actually need (before the safety margin).
     pub needed_bytes: u64,
@@ -108,5 +108,10 @@ mod tests {
         // not the safety threshold.
         let err = check_disk_space(1000, 0).unwrap_err();
         assert_eq!(err.needed_bytes, 1000);
+        let err = check_disk_space(1 << 30, 1 << 20).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "insufficient disk space: need ~1.0 GiB, have 1.0 MiB available"
+        );
     }
 }

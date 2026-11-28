@@ -9,6 +9,7 @@ pub mod cache_layout;
 pub mod config;
 pub mod hash;
 pub mod remote;
+pub mod size;
 pub mod symlink;
 pub mod version_floor;
 

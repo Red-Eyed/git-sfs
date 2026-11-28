@@ -155,7 +155,7 @@ fn run_cache(cli: &Cli, command: &CacheCommand, cancel: &Cancel) -> Result<()> {
             CacheCommand::Prune(_) => cache::prune(&repo_port, &store, cancel),
         },
     )?;
-    reporting::cache_evicted(count, RenderMode::from_quiet(cli.global.quiet));
+    reporting::cache_evicted(&count, RenderMode::from_quiet(cli.global.quiet));
     Ok(())
 }
 

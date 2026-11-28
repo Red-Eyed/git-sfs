@@ -92,7 +92,7 @@ pub enum RemoteError {
     /// object being uploaded. Size is the cheap invariant available on every
     /// rclone backend; full hash verification stays opt-in where it requires
     /// reading all bytes.
-    #[error("remote object size mismatch for {hash} at {location}: want {want} bytes, got {got}")]
+    #[error("remote object size mismatch for {hash} at {location}: want {}, got {got}{}", crate::domain::size::humanize_bytes(u128::from(*.want)), .got.difference(*.want))]
     SizeMismatch {
         /// The content-addressed object.
         hash: Sha256,
@@ -140,11 +140,25 @@ pub enum RemoteSize {
     Bytes(u64),
 }
 
+impl RemoteSize {
+    fn difference(&self, expected: u64) -> String {
+        match self {
+            Self::Absent => String::new(),
+            Self::Bytes(actual) => format!(
+                " (difference: {})",
+                crate::domain::size::humanize_bytes(u128::from(actual.abs_diff(expected)))
+            ),
+        }
+    }
+}
+
 impl std::fmt::Display for RemoteSize {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Absent => f.write_str("absent"),
-            Self::Bytes(size) => write!(f, "{size} bytes"),
+            Self::Bytes(size) => {
+                f.write_str(&crate::domain::size::humanize_bytes(u128::from(*size)))
+            }
         }
     }
 }
@@ -1287,6 +1301,22 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+
+    #[test]
+    fn size_mismatch_keeps_small_differences_visible_after_rounding() {
+        let error = RemoteError::SizeMismatch {
+            hash: a_hash(),
+            location: "remote/object".into(),
+            want: 1 << 20,
+            got: RemoteSize::Bytes((1 << 20) + 1),
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("want 1.0 MiB, got 1.0 MiB (difference: 1 B)")
+        );
+        assert_eq!(RemoteSize::Absent.to_string(), "absent");
+    }
 
     /// Writes an executable POSIX-sh script at `dir/rclone` that always
     /// returns the same response, regardless of its arguments — enough for
