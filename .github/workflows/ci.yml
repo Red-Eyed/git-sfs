@@ -81,16 +81,16 @@ jobs:
         run: python3 test/differential/lock_contention.py --binary current=./target/release/git-sfs
 
       - name: Cancellation safety
-        run: uv run --no-project python test/differential/cancellation.py --binary current=./target/release/git-sfs
+        run: uv run --no-project --isolated python test/differential/cancellation.py --binary current=./target/release/git-sfs
 
       - name: Cache mode and integrity conformance
-        run: uv run --no-project python test/differential/mode_preservation.py --binary current=./target/release/git-sfs
+        run: uv run --no-project --isolated python test/differential/mode_preservation.py --binary current=./target/release/git-sfs
 
       - name: Downgrade conformance
-        run: uv run --no-project python test/differential/downgrade.py --binary current=./target/release/git-sfs
+        run: uv run --no-project --isolated python test/differential/downgrade.py --binary current=./target/release/git-sfs
 
       - name: Contract coverage
-        run: uv run --no-project python test/differential/coverage.py
+        run: uv run --no-project --isolated python test/differential/coverage.py
 
   rust-musl:
     name: Rust (musl static link)

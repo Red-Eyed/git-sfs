@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.0.4
+
+### Improvements
+
+- Include differential, lock, cancellation, cache integrity, and downgrade
+  harnesses in the measured Rust coverage report.
+- Test failed cache publication, post-publication directory-sync errors,
+  canceled download adoption, and failed or canceled cross-device copies.
+- Test rejection and retry of truncated staged uploads and corrupt verified
+  downloads, including preservation of source bytes and temporary-file cleanup.
+
 ## v2.0.3
 
 ### Backwards Incompatible Changes

@@ -1456,6 +1456,9 @@ while IFS= read -r rel; do
   fi
   mkdir -p "$(dirname "$dst")"
   cp "$src" "$dst"
+  if [ "$cmd" = "copy" ] && [ -f "$here/truncate-copy" ]; then
+    : > "$dst"
+  fi
   if [ "$cmd" = "move" ]; then
     rm -f "$src"
   fi
@@ -1823,6 +1826,49 @@ exit 0
         assert_eq!(stdout_modes, "pipe\npipe\npipe\npipe\npipe\n");
         let stderr_modes = std::fs::read_to_string(fixture.path().join("stderr-mode.log")).unwrap();
         assert_eq!(stderr_modes, "pipe\npipe\npipe\npipe\npipe\n");
+    }
+
+    #[test]
+    fn truncated_staged_upload_is_not_published_and_retry_repairs_it() {
+        let fixture = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        copying_rclone(fixture.path());
+        std::fs::write(fixture.path().join("truncate-copy"), b"").unwrap();
+        let hash = a_hash();
+        let rel = Utf8PathBuf::from(format!("{ALGORITHM}/{}/{}", hash.prefix(), hash));
+        let files_dir = Utf8PathBuf::from_path_buf(cache.path().join("files")).unwrap();
+        let content = b"complete object bytes";
+        std::fs::create_dir_all(files_dir.join(rel.parent().unwrap())).unwrap();
+        std::fs::write(files_dir.join(&rel), content).unwrap();
+        let remote_root = cache.path().join("remote-root");
+        std::fs::create_dir_all(&remote_root).unwrap();
+        let remote = RcloneRemote::new(
+            format!("local:{}", remote_root.display()),
+            Utf8PathBuf::from_path_buf(temp_dir.path().to_owned()).unwrap(),
+        )
+        .with_rclone_bin(fixture.path().join("rclone").to_str().unwrap().to_owned());
+
+        let error = remote
+            .copy_to_remote(&files_dir, std::slice::from_ref(&rel), &Cancel::new())
+            .unwrap_err();
+
+        assert!(matches!(error, RemoteError::SizeMismatch {
+            hash: got_hash, got: RemoteSize::Bytes(0), want, ..
+        } if got_hash == hash && want == content.len() as u64));
+        assert!(!remote_root.join("files").join(&rel).exists());
+        assert_eq!(std::fs::read(files_dir.join(&rel)).unwrap(), content);
+        let log = std::fs::read_to_string(fixture.path().join("argv.log")).unwrap();
+        assert!(!log.lines().any(|line| line.starts_with("move ")));
+
+        std::fs::remove_file(fixture.path().join("truncate-copy")).unwrap();
+        remote
+            .copy_to_remote(&files_dir, std::slice::from_ref(&rel), &Cancel::new())
+            .unwrap();
+        assert_eq!(
+            std::fs::read(remote_root.join("files").join(&rel)).unwrap(),
+            content
+        );
     }
 
     #[test]

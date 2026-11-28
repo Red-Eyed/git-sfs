@@ -11,7 +11,7 @@ fmt: rust-fmt
 test: rust-test
 
 [group('rust')]
-[doc('measure Rust unit and installed-command workflow coverage')]
+[doc('measure Rust unit, workflow, and reliability coverage')]
 coverage:
     bash scripts/coverage.sh
 

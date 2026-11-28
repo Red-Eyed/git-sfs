@@ -68,17 +68,22 @@ just coverage
 ```
 
 The script installs missing coverage tools and rclone, builds in the isolated
-`target/coverage/` directory, and merges workspace unit tests with the shell
-workflow suite against the instrumented binary. It writes `lcov.info`,
+`target/coverage/` directory, and merges workspace unit tests, installed-command
+workflows, and the differential, lock, cancellation, cache integrity, and
+downgrade harnesses against the instrumented binary. It writes `lcov.info`,
 `summary.json`, and a browsable `html/index.html` under that directory. It
 cleans previous coverage data on each run to avoid accumulating stale results.
+Harness Python runs in an isolated uv environment so a locally installed wheel
+cannot substitute its bundled executables for the selected test tools.
 
 The Linux Coverage workflow runs the same script, shows the measured line
 coverage in its run summary, and attaches a `coverage-report` artifact. The
 README coverage badge links to these runs; it reports workflow status rather
 than a coverage percentage. This measures executed Rust code, including the
-CLI exercised by the workflows. It does not measure shell/Python source or
-replace the cancellation, corruption, downgrade, and contract checks in CI.
+CLI exercised by the harnesses. It does not measure shell/Python source.
+The harness assertions verify safety; line coverage shows which Rust paths
+they exercised. Storage tests also inject publication, directory-sync, and
+cross-device copy failures and check source preservation and retry behavior.
 Coverage has no percentage gate while the baseline is being established.
 
 Codecov upload is optional. To enable it, install the

@@ -1222,12 +1222,19 @@ mod tests {
         let cancel = Cancel::new();
 
         let source = write_temp_file(&source_dir, "data.bin", b"actual content");
+        let source_mode = std::fs::metadata(&source).unwrap().permissions().mode();
         let wrong_hash = hash_of(b"a different content entirely");
 
         let err = store.store(&source, wrong_hash, &cancel).unwrap_err();
         assert!(matches!(err, StoreError::HashMismatch { .. }));
         // Nothing is published on mismatch.
         assert!(store.verified(wrong_hash, &cancel).unwrap().is_none());
+        assert_eq!(std::fs::read(&source).unwrap(), b"actual content");
+        assert_eq!(
+            std::fs::metadata(&source).unwrap().permissions().mode(),
+            source_mode
+        );
+        assert_eq!(std::fs::read_dir(tmp_dir(&store.root)).unwrap().count(), 0);
     }
 
     #[test]
@@ -1274,6 +1281,97 @@ mod tests {
             vec![dst.parent().unwrap().to_owned()],
             "parent directory must be fsynced after publishing"
         );
+    }
+
+    #[test]
+    fn failed_publication_cleans_staging_without_changing_the_destination() {
+        let cache = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap();
+        let staging = tmp_dir(&root);
+        std::fs::create_dir_all(&staging).unwrap();
+        let dst = root.join("occupied");
+        std::fs::create_dir(&dst).unwrap();
+        std::fs::write(dst.join("keep"), b"existing bytes").unwrap();
+        let mut tmp = tempfile::Builder::new().tempfile_in(&staging).unwrap();
+        tmp.write_all(b"new bytes").unwrap();
+
+        let error = persist_store_temp(tmp, &dst, |_| {
+            panic!("failed publication must not sync the destination")
+        })
+        .unwrap_err();
+
+        assert!(matches!(error, StoreError::Io { .. }));
+        assert_eq!(std::fs::read(dst.join("keep")).unwrap(), b"existing bytes");
+        assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn directory_sync_failure_reports_error_but_leaves_a_complete_retryable_object() {
+        let cache = tempfile::tempdir().unwrap();
+        let source_dir = tempfile::tempdir().unwrap();
+        let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+        let content = b"verified before publication";
+        let hash = hash_of(content);
+        let source = write_temp_file(&source_dir, "source", content);
+        let dst = store.object_path(hash);
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        let mut tmp = tempfile::Builder::new().tempfile_in(cache.path()).unwrap();
+        tmp.write_all(content).unwrap();
+        prepare_store_temp(&mut tmp, &dst, 0o644, hash, &Cancel::new()).unwrap();
+
+        let error = persist_store_temp(tmp, &dst, |_| {
+            Err(io::Error::other("injected parent sync failure"))
+        })
+        .unwrap_err();
+
+        assert!(
+            matches!(error, StoreError::Io { source, .. } if source.to_string() == "injected parent sync failure")
+        );
+        assert_eq!(std::fs::read(&dst).unwrap(), content);
+        assert_eq!(
+            std::fs::metadata(&dst).unwrap().permissions().mode() & 0o222,
+            0
+        );
+        assert_eq!(
+            store.store(&source, hash, &Cancel::new()).unwrap().hash(),
+            hash
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), content);
+    }
+
+    #[test]
+    fn canceled_download_adoption_preserves_staged_bytes_and_permissions() {
+        for verification in [
+            DownloadVerification::TrustRemote,
+            DownloadVerification::VerifySha256,
+        ] {
+            let cache = tempfile::tempdir().unwrap();
+            let source_dir = tempfile::tempdir().unwrap();
+            let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+            let content = b"complete staged download";
+            let source = write_temp_file(&source_dir, "download", content);
+            let mode = std::fs::metadata(&source).unwrap().permissions().mode();
+            let hash = hash_of(content);
+            let cancel = Cancel::new();
+            cancel.cancel();
+
+            let error = store
+                .accept_download(&source, hash, verification, &cancel)
+                .unwrap_err();
+
+            assert!(matches!(error, StoreError::Canceled));
+            assert!(!store.object_path(hash).exists());
+            assert_eq!(std::fs::read(&source).unwrap(), content);
+            assert_eq!(
+                std::fs::metadata(&source).unwrap().permissions().mode(),
+                mode
+            );
+            store
+                .accept_download(&source, hash, verification, &Cancel::new())
+                .unwrap();
+            assert_eq!(std::fs::read(store.object_path(hash)).unwrap(), content);
+            assert!(!source.exists());
+        }
     }
 
     #[test]
@@ -1374,6 +1472,9 @@ mod tests {
             .store(&source, hash_of(&content), &cancel)
             .unwrap_err();
         assert!(matches!(err, StoreError::Canceled));
+        assert_eq!(std::fs::read(&source).unwrap(), content);
+        assert!(!store.object_path(hash_of(&content)).exists());
+        assert_eq!(std::fs::read_dir(tmp_dir(&store.root)).unwrap().count(), 0);
     }
 
     #[test]
@@ -1590,6 +1691,57 @@ mod tests {
             !bad_tmp_path.exists(),
             "failed fallback should clean the bad staging copy"
         );
+    }
+
+    #[test]
+    fn failed_cross_device_copy_preserves_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = write_temp_file(&dir, "source", b"only remaining copy");
+        let mode = std::fs::metadata(&source).unwrap().permissions().mode();
+        let blocker = write_temp_file(&dir, "blocker", b"keep this too");
+        let staged = blocker.join("staged.adopt");
+
+        let error = stage_adopt_source(
+            &source,
+            &staged,
+            hash_of(b"only remaining copy"),
+            &Cancel::new(),
+            |_, _| Err(io::Error::from(io::ErrorKind::CrossesDevices)),
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, StoreError::Io { .. }));
+        assert_eq!(std::fs::read(&source).unwrap(), b"only remaining copy");
+        assert_eq!(
+            std::fs::metadata(&source).unwrap().permissions().mode(),
+            mode
+        );
+        assert_eq!(std::fs::read(&blocker).unwrap(), b"keep this too");
+    }
+
+    #[test]
+    fn canceled_cross_device_copy_preserves_the_source_and_can_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let content = b"retry without losing the source";
+        let source = write_temp_file(&dir, "source", content);
+        let staged = source.with_file_name("staged.adopt");
+        let hash = hash_of(content);
+        let cancel = Cancel::new();
+        cancel.cancel();
+
+        let error = stage_adopt_source(&source, &staged, hash, &cancel, |_, _| {
+            Err(io::Error::from(io::ErrorKind::CrossesDevices))
+        })
+        .unwrap_err();
+
+        assert!(matches!(error, StoreError::Canceled));
+        assert_eq!(std::fs::read(&source).unwrap(), content);
+        stage_adopt_source(&source, &staged, hash, &Cancel::new(), |_, _| {
+            Err(io::Error::from(io::ErrorKind::CrossesDevices))
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&staged).unwrap(), content);
+        assert!(!source.exists());
     }
 
     #[test]

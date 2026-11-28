@@ -448,6 +448,33 @@ mod tests {
             PullError::Store(StoreError::HashMismatch { want, .. }) if want == hash
         ));
         assert!(!store.object_path(hash).exists());
+        assert_eq!(
+            std::fs::read_dir(cache.path().join("tmp")).unwrap().count(),
+            0
+        );
+
+        let repaired_remote = FakeRemote::new();
+        seed_remote(&repaired_remote, &cache_files_dir, hash, b"expected bytes");
+        let outcome = pull(
+            &repo,
+            &store,
+            &repaired_remote,
+            &cache_files_dir,
+            Utf8Path::new("."),
+            options,
+            &Cancel::new(),
+        )
+        .unwrap();
+
+        assert_eq!(outcome.downloaded, vec![hash]);
+        assert_eq!(
+            std::fs::read(store.object_path(hash)).unwrap(),
+            b"expected bytes"
+        );
+        assert_eq!(
+            std::fs::read_dir(cache.path().join("tmp")).unwrap().count(),
+            0
+        );
     }
 
     #[test]

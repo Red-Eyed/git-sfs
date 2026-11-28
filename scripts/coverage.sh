@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Merge Rust unit tests and installed-command workflows into one coverage report.
+# Merge Rust unit tests, installed workflows, and reliability harnesses.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,7 +23,15 @@ cargo llvm-cov clean --workspace
 
 cargo test --workspace --locked
 cargo build --workspace --locked
-GIT_SFS_BIN="$CARGO_TARGET_DIR/debug/git-sfs" bash test/workflows/run.sh
+coverage_binary="$CARGO_TARGET_DIR/debug/git-sfs"
+GIT_SFS_BIN="$coverage_binary" bash test/workflows/run.sh
+# Installed project wheels must not shadow rclone in the harness subprocesses.
+uv run --no-project --isolated python test/differential/run.py --binary "a=$coverage_binary" --binary "b=$coverage_binary"
+uv run --no-project --isolated python test/differential/lock_contention.py --binary "current=$coverage_binary"
+uv run --no-project --isolated python test/differential/mode_preservation.py --binary "current=$coverage_binary"
+uv run --no-project --isolated python test/differential/downgrade.py --binary "current=$coverage_binary"
+uv run --no-project --isolated python test/differential/cancellation.py --binary "current=$coverage_binary"
+uv run --no-project --isolated python test/differential/coverage.py
 
 cargo llvm-cov report --lcov --output-path "$CARGO_TARGET_DIR/lcov.info"
 cargo llvm-cov report --html --output-dir "$CARGO_TARGET_DIR"
