@@ -17,10 +17,32 @@ download.
 
 ## Local Writes
 
-Local writes use a temporary file in the destination directory and then rename
-into place.
+Local writes stage on the destination filesystem and then rename into place.
 
 This avoids publishing partial files as final cache entries.
+
+If a move import fails before publishing its cache object, git-sfs attempts to
+restore the source bytes and original permissions. It will not overwrite a
+source path recreated in the meantime. If the bytes cannot be returned, the
+error names the recovery file retained in a directory beneath `<cache>/tmp/`.
+Stale-file cleanup preserves these directories. Recover the reported file
+before removing its recovery directory. If only permission restoration fails,
+the bytes remain at the source path and the error reports the metadata failure.
+
+An error syncing the cache directory after publication leaves a complete,
+read-only object; the error identifies its cache path.
+
+## Moving Symlinks
+
+Directory moves replace each symlink atomically so a failed replacement keeps
+the previous link. Cancellation or failure can leave the directory relocated
+with some targets still referring to the old location. Successfully retargeted
+links are reported; cache bytes are preserved. Inspect the reported failure
+before retrying or repairing the remaining links.
+
+For a single-file move, failure removing the source triggers rollback of the
+new link. If rollback also fails, both links remain and the original error is
+reported.
 
 ## Cancellation
 

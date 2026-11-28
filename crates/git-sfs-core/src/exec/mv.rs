@@ -191,6 +191,15 @@ fn place_inside_existing_dir(dst_abs: &Utf8Path, basename: &Utf8Path) -> Utf8Pat
 
 /// Moves a single git-sfs symlink from `src_abs` to `dst_abs`.
 fn mv_file(repo: &Utf8Path, src_abs: &Utf8Path, dst_abs: &Utf8Path) -> Result<MovedLink, MvError> {
+    mv_file_with_remove(repo, src_abs, dst_abs, |path| std::fs::remove_file(path))
+}
+
+fn mv_file_with_remove(
+    repo: &Utf8Path,
+    src_abs: &Utf8Path,
+    dst_abs: &Utf8Path,
+    mut remove: impl FnMut(&Utf8Path) -> std::io::Result<()>,
+) -> Result<MovedLink, MvError> {
     let hash = read_tracked_link(repo, src_abs)?;
 
     let basename = src_abs
@@ -220,12 +229,12 @@ fn mv_file(repo: &Utf8Path, src_abs: &Utf8Path, dst_abs: &Utf8Path) -> Result<Mo
         }
     })?;
 
-    if let Err(source) = std::fs::remove_file(src_abs.as_std_path()) {
+    if let Err(source) = remove(src_abs) {
         #[allow(
             clippy::let_underscore_must_use,
             reason = "best-effort rollback of the symlink just written above; whether this second remove succeeds or not, the original remove_file error below is what gets reported"
         )]
-        let _ = std::fs::remove_file(dst_abs.as_std_path());
+        let _ = remove(&dst_abs);
         return Err(MvError::Io {
             path: src_abs.to_owned(),
             source,
@@ -245,6 +254,17 @@ fn mv_dir(
     src_abs: &Utf8Path,
     dst_abs: &Utf8Path,
     cancel: &Cancel,
+) -> Result<Vec<MovedLink>, MvFailure> {
+    mv_dir_with_retarget(repo_port, repo, src_abs, dst_abs, cancel, replace_link)
+}
+
+fn mv_dir_with_retarget(
+    repo_port: &dyn Repo,
+    repo: &Utf8Path,
+    src_abs: &Utf8Path,
+    dst_abs: &Utf8Path,
+    cancel: &Cancel,
+    mut retarget: impl FnMut(&Utf8Path, &Utf8Path) -> std::io::Result<()>,
 ) -> Result<Vec<MovedLink>, MvFailure> {
     let basename = src_abs
         .file_name()
@@ -306,19 +326,7 @@ fn mv_dir(
                 ));
             }
         };
-        // The rename already carried the stale-target symlink to new_abs;
-        // replace it with one holding the correct target for this depth.
-        if let Err(source) = std::fs::remove_file(new_abs.as_std_path()) {
-            return Err(MvFailure::new(
-                moved,
-                MvError::Io {
-                    path: new_abs,
-                    source,
-                },
-            ));
-        }
-        if let Err(source) = std::os::unix::fs::symlink(target.as_std_path(), new_abs.as_std_path())
-        {
+        if let Err(source) = retarget(&new_abs, &target) {
             return Err(MvFailure::new(
                 moved,
                 MvError::Io {
@@ -334,6 +342,25 @@ fn mv_dir(
         });
     }
     Ok(moved)
+}
+
+/// Keep the old link until its replacement can be published atomically.
+fn replace_link(path: &Utf8Path, target: &Utf8Path) -> std::io::Result<()> {
+    replace_link_with_publish(path, target, |from, to| std::fs::rename(from, to))
+}
+
+fn replace_link_with_publish(
+    path: &Utf8Path,
+    target: &Utf8Path,
+    publish: impl FnOnce(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let parent = path.parent().expect("a tracked symlink has a parent");
+    let staging = tempfile::Builder::new()
+        .prefix(".git-sfs-mv-")
+        .tempdir_in(parent)?;
+    let staged = staging.path().join("link");
+    std::os::unix::fs::symlink(target, &staged)?;
+    publish(&staged, path.as_std_path())
 }
 
 #[cfg(test)]
@@ -364,6 +391,145 @@ mod tests {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         let target = git_link_target(repo, &file, hash).unwrap();
         std::os::unix::fs::symlink(target.as_std_path(), file.as_std_path()).unwrap();
+    }
+
+    fn write_cached_bytes(repo: &Utf8Path, hash: Sha256, bytes: &[u8]) -> Utf8PathBuf {
+        let path = repo
+            .join(".git-sfs/cache/files/sha256")
+            .join(hash.prefix())
+            .join(hash.to_hex());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn failed_source_unlink_rolls_back_the_new_link() {
+        let (_dir, repo) = init_repo();
+        link_valid(&repo, "source", a_hash());
+        let cached = write_cached_bytes(&repo, a_hash(), b"only cached bytes");
+        let src = repo.join("source");
+        let dst = repo.join("destination");
+
+        let error = mv_file_with_remove(&repo, &src, &dst, |path| {
+            if path == src {
+                return Err(std::io::Error::other("source unlink failed"));
+            }
+            std::fs::remove_file(path)
+        })
+        .unwrap_err();
+
+        assert!(
+            matches!(error, MvError::Io { path, source } if path == src && source.to_string() == "source unlink failed")
+        );
+        assert_eq!(std::fs::read(&src).unwrap(), b"only cached bytes");
+        assert!(!dst.is_symlink());
+        assert_eq!(std::fs::read(&cached).unwrap(), b"only cached bytes");
+        mv_file(&repo, &src, &dst).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"only cached bytes");
+    }
+
+    #[test]
+    fn failed_rollback_keeps_both_links_and_reports_the_original_error() {
+        let (_dir, repo) = init_repo();
+        link_valid(&repo, "source", a_hash());
+        write_cached_bytes(&repo, a_hash(), b"preserved bytes");
+        let src = repo.join("source");
+        let dst = repo.join("destination");
+        let mut attempts = Vec::new();
+
+        let error = mv_file_with_remove(&repo, &src, &dst, |path| {
+            attempts.push(path.to_owned());
+            Err(std::io::Error::other(if path == src {
+                "source failure"
+            } else {
+                "rollback failure"
+            }))
+        })
+        .unwrap_err();
+
+        assert_eq!(attempts, [src.clone(), dst.clone()]);
+        assert!(
+            matches!(error, MvError::Io { source, .. } if source.to_string() == "source failure")
+        );
+        assert_eq!(std::fs::read(src).unwrap(), b"preserved bytes");
+        assert_eq!(std::fs::read(dst).unwrap(), b"preserved bytes");
+    }
+
+    #[test]
+    fn failed_atomic_retarget_preserves_the_old_link_and_cleans_staging() {
+        let (_dir, repo) = init_repo();
+        link_valid(&repo, "data/source", a_hash());
+        write_cached_bytes(&repo, a_hash(), b"old bytes");
+        let path = repo.join("data/source");
+        let old = std::fs::read_link(&path).unwrap();
+        let new = git_link_target(&repo, &path, b_hash()).unwrap();
+
+        let error = replace_link_with_publish(&path, &new, |staged, destination| {
+            assert!(staged.is_symlink());
+            assert_eq!(std::fs::read(destination).unwrap(), b"old bytes");
+            Err(std::io::Error::other("replacement failed"))
+        })
+        .unwrap_err();
+
+        assert_eq!(error.to_string(), "replacement failed");
+        assert_eq!(std::fs::read_link(&path).unwrap(), old);
+        assert_eq!(std::fs::read(&path).unwrap(), b"old bytes");
+        assert_eq!(std::fs::read_dir(repo.join("data")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn interrupted_directory_retargeting_reports_completed_links_and_preserves_the_rest() {
+        for cancel_after_first in [false, true] {
+            let (_dir, repo) = init_repo();
+            link_valid(&repo, "source/a", a_hash());
+            link_valid(&repo, "source/b", b_hash());
+            let a = write_cached_bytes(&repo, a_hash(), b"first bytes");
+            let b = write_cached_bytes(&repo, b_hash(), b"second bytes");
+            let old_b = std::fs::read_link(repo.join("source/b")).unwrap();
+            let cancel = Cancel::new();
+            let mut calls = 0;
+
+            let failure = mv_dir_with_retarget(
+                &FsRepo::new(repo.clone()),
+                &repo,
+                &repo.join("source"),
+                &repo.join("nested/moved"),
+                &cancel,
+                |path, target| {
+                    calls += 1;
+                    if calls == 2 {
+                        return Err(std::io::Error::other("retarget failed"));
+                    }
+                    replace_link(path, target)?;
+                    if cancel_after_first {
+                        cancel.cancel();
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap_err();
+
+            assert_eq!(failure.moved.len(), 1);
+            assert_eq!(failure.moved[0].new_path, "nested/moved/a");
+            assert_eq!(
+                std::fs::read(repo.join("nested/moved/a")).unwrap(),
+                b"first bytes"
+            );
+            assert_eq!(
+                std::fs::read_link(repo.join("nested/moved/b")).unwrap(),
+                old_b
+            );
+            assert_eq!(std::fs::read(a).unwrap(), b"first bytes");
+            assert_eq!(std::fs::read(b).unwrap(), b"second bytes");
+            if cancel_after_first {
+                assert!(matches!(*failure.error, MvError::Canceled));
+                assert_eq!(calls, 1);
+            } else {
+                assert!(matches!(*failure.error, MvError::Io { .. }));
+                assert_eq!(calls, 2);
+            }
+        }
     }
 
     #[test]

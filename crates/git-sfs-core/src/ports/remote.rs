@@ -1459,6 +1459,9 @@ while IFS= read -r rel; do
   if [ "$cmd" = "copy" ] && [ -f "$here/truncate-copy" ]; then
     : > "$dst"
   fi
+  if [ "$cmd" = "copy" ] && [ -f "$here/drop-copy" ]; then
+    rm -f "$dst"
+  fi
   if [ "$cmd" = "move" ]; then
     rm -f "$src"
   fi
@@ -1830,11 +1833,20 @@ exit 0
 
     #[test]
     fn truncated_staged_upload_is_not_published_and_retry_repairs_it() {
+        assert_staged_upload_failure("truncate-copy", RemoteSize::Bytes(0));
+    }
+
+    #[test]
+    fn missing_staged_upload_is_not_published_and_can_retry() {
+        assert_staged_upload_failure("drop-copy", RemoteSize::Absent);
+    }
+
+    fn assert_staged_upload_failure(fault: &str, observed: RemoteSize) {
         let fixture = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
         let temp_dir = tempfile::tempdir().unwrap();
         copying_rclone(fixture.path());
-        std::fs::write(fixture.path().join("truncate-copy"), b"").unwrap();
+        std::fs::write(fixture.path().join(fault), b"").unwrap();
         let hash = a_hash();
         let rel = Utf8PathBuf::from(format!("{ALGORITHM}/{}/{}", hash.prefix(), hash));
         let files_dir = Utf8PathBuf::from_path_buf(cache.path().join("files")).unwrap();
@@ -1854,14 +1866,14 @@ exit 0
             .unwrap_err();
 
         assert!(matches!(error, RemoteError::SizeMismatch {
-            hash: got_hash, got: RemoteSize::Bytes(0), want, ..
-        } if got_hash == hash && want == content.len() as u64));
+            hash: got_hash, got, want, ..
+        } if got_hash == hash && want == content.len() as u64 && got == observed));
         assert!(!remote_root.join("files").join(&rel).exists());
         assert_eq!(std::fs::read(files_dir.join(&rel)).unwrap(), content);
         let log = std::fs::read_to_string(fixture.path().join("argv.log")).unwrap();
         assert!(!log.lines().any(|line| line.starts_with("move ")));
 
-        std::fs::remove_file(fixture.path().join("truncate-copy")).unwrap();
+        std::fs::remove_file(fixture.path().join(fault)).unwrap();
         remote
             .copy_to_remote(&files_dir, std::slice::from_ref(&rel), &Cancel::new())
             .unwrap();
@@ -1869,6 +1881,48 @@ exit 0
             std::fs::read(remote_root.join("files").join(&rel)).unwrap(),
             content
         );
+    }
+
+    #[test]
+    fn mismatched_existing_remote_object_is_reported_without_overwriting_it() {
+        let fixture = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        copying_rclone(fixture.path());
+        let hash = a_hash();
+        let rel = Utf8PathBuf::from(format!("{ALGORITHM}/{}/{}", hash.prefix(), hash));
+        let files = Utf8PathBuf::from_path_buf(cache.path().join("files")).unwrap();
+        std::fs::create_dir_all(files.join(rel.parent().unwrap())).unwrap();
+        std::fs::write(files.join(&rel), b"local complete bytes").unwrap();
+        let remote_root = cache.path().join("remote");
+        let existing = remote_root.join("files").join(&rel);
+        std::fs::create_dir_all(existing.parent().unwrap()).unwrap();
+        std::fs::write(&existing, b"old").unwrap();
+        let remote = RcloneRemote::new(
+            format!("local:{}", remote_root.display()),
+            Utf8PathBuf::from_path_buf(temp_dir.path().to_owned()).unwrap(),
+        )
+        .with_rclone_bin(fixture.path().join("rclone").to_str().unwrap().to_owned());
+
+        let error = remote
+            .copy_to_remote(&files, std::slice::from_ref(&rel), &Cancel::new())
+            .unwrap_err();
+
+        assert!(matches!(error, RemoteError::SizeMismatch {
+            hash: got, got: RemoteSize::Bytes(3), location, ..
+        } if got == hash && location == "remote final object"));
+        assert_eq!(std::fs::read(&existing).unwrap(), b"old");
+        assert_eq!(
+            std::fs::read(files.join(&rel)).unwrap(),
+            b"local complete bytes"
+        );
+        let log = std::fs::read_to_string(fixture.path().join("argv.log")).unwrap();
+        assert_eq!(
+            log.lines().count(),
+            1,
+            "only the batched listing should run"
+        );
+        assert!(log.starts_with("lsjson "));
     }
 
     #[test]

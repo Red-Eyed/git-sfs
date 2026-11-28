@@ -33,6 +33,9 @@ directories.
 
 `git-sfs mv` rewrites symlink targets for their new location and does not require
 the referenced cache object to exist.
+Each directory-move retarget is atomic: failure preserves the old symlink.
+Directory moves can complete partially on cancellation or error, with completed
+links reported and cache objects unchanged.
 
 ## Cache Layout
 

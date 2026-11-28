@@ -320,6 +320,138 @@ mod tests {
 
     use super::*;
 
+    /// Advertise real metadata but simulate a transfer that reports success
+    /// without creating the requested files.
+    struct MissingDownload(FakeRemote);
+
+    impl Remote for MissingDownload {
+        fn check_backend(&self, cancel: &Cancel) -> Result<(), RemoteError> {
+            self.0.check_backend(cancel)
+        }
+
+        fn check_path(&self, cancel: &Cancel) -> Result<(), RemoteError> {
+            self.0.check_path(cancel)
+        }
+
+        fn file_sizes(
+            &self,
+            hashes: &[Sha256],
+            cancel: &Cancel,
+        ) -> Result<std::collections::HashMap<Sha256, u64>, RemoteError> {
+            self.0.file_sizes(hashes, cancel)
+        }
+
+        fn copy_to_remote(
+            &self,
+            root: &Utf8Path,
+            paths: &[Utf8PathBuf],
+            cancel: &Cancel,
+        ) -> Result<(), RemoteError> {
+            self.0.copy_to_remote(root, paths, cancel)
+        }
+
+        fn copy_from_remote(
+            &self,
+            _root: &Utf8Path,
+            _paths: &[Utf8PathBuf],
+            _cancel: &Cancel,
+        ) -> Result<(), RemoteError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn successful_transfer_with_a_missing_object_is_rejected_and_can_retry() {
+        let cache = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap();
+        let files = root.join("files");
+        let store = FsStore::new(root);
+        let repo = FakeRepo::new("/repo");
+        let remote = FakeRemote::new();
+        let content = b"complete remote object";
+        let hash = hash_bytes(content);
+        seed_link(&repo, "data.bin", hash);
+        seed_remote(&remote, &files, hash, content);
+        let missing = MissingDownload(remote);
+
+        let error = pull(
+            &repo,
+            &store,
+            &missing,
+            &files,
+            Utf8Path::new("."),
+            PullOptions::default(),
+            &Cancel::new(),
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, PullError::DownloadedObjectMissing { hash: got } if got == hash));
+        assert!(!store.object_path(hash).exists());
+        assert_eq!(
+            std::fs::read_dir(cache.path().join("tmp")).unwrap().count(),
+            0
+        );
+        let outcome = pull(
+            &repo,
+            &store,
+            &missing.0,
+            &files,
+            Utf8Path::new("."),
+            PullOptions::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(outcome.downloaded, [hash]);
+        assert_eq!(std::fs::read(store.object_path(hash)).unwrap(), content);
+    }
+
+    #[test]
+    fn staging_directory_failure_preserves_existing_state_and_can_retry() {
+        let cache = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap();
+        let files = root.join("files");
+        let scratch = root.join("tmp");
+        std::fs::write(&scratch, b"caller-owned metadata").unwrap();
+        let store = FsStore::new(root);
+        let repo = FakeRepo::new("/repo");
+        let remote = FakeRemote::new();
+        let content = b"remote bytes";
+        let hash = hash_bytes(content);
+        seed_link(&repo, "data.bin", hash);
+        seed_remote(&remote, &files, hash, content);
+
+        let error = pull(
+            &repo,
+            &store,
+            &remote,
+            &files,
+            Utf8Path::new("."),
+            PullOptions::default(),
+            &Cancel::new(),
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, PullError::Scratch { path, .. } if path == scratch));
+        assert_eq!(std::fs::read(&scratch).unwrap(), b"caller-owned metadata");
+        assert!(!store.object_path(hash).exists());
+        std::fs::rename(&scratch, cache.path().join("saved-metadata")).unwrap();
+        pull(
+            &repo,
+            &store,
+            &remote,
+            &files,
+            Utf8Path::new("."),
+            PullOptions::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(store.object_path(hash)).unwrap(), content);
+        assert_eq!(
+            std::fs::read(cache.path().join("saved-metadata")).unwrap(),
+            b"caller-owned metadata"
+        );
+    }
+
     fn hash_bytes(bytes: &[u8]) -> Sha256 {
         use sha2::{Digest, Sha256 as Sha256Hasher};
         Sha256::from_digest(Sha256Hasher::digest(bytes).into())

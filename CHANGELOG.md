@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.0.6
+
+### Bug Fixes
+
+- Replace directory-move symlinks atomically so replacement failures preserve
+  the existing link.
+- Restore staged move-import sources after publication failures. If restoration
+  fails, retain recoverable bytes outside stale-file cleanup and report their
+  location. Report the complete cache object after a post-publication sync error.
+
+### Improvements
+
+- Inject filesystem failures to verify move rollback, partial directory moves,
+  adoption recovery, and preservation of recreated source files.
+- Test missing staged uploads, conflicting remote sizes, missing downloads,
+  and pull staging failures, including retry behavior and cleanup.
+
 ## v2.0.5
 
 ### Improvements

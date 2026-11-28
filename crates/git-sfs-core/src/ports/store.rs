@@ -402,6 +402,102 @@ impl FsStore {
     }
 }
 
+impl FsStore {
+    fn adopt_with_operation(
+        &self,
+        source: &Utf8Path,
+        hash: Sha256,
+        cancel: &Cancel,
+        mut operation: impl FnMut(AdoptOperation<'_>) -> io::Result<()>,
+    ) -> Result<CacheEntry, StoreError> {
+        let dst = self.object_path(hash);
+
+        if let Some(entry) = self.verified(hash, cancel)? {
+            // Already cached under this hash. Unless `source` literally *is*
+            // that cache object (dev+ino identity, not path text -- a
+            // symlink or `..` can make two different-looking paths the same
+            // file), it is now a redundant duplicate that `adopt`'s "source
+            // is consumed" contract requires removing.
+            if !same_file(source, &dst)? {
+                std::fs::remove_file(source).map_err(|source_err| StoreError::Io {
+                    path: source.to_owned(),
+                    source: source_err,
+                })?;
+            }
+            return Ok(entry);
+        }
+
+        // Verify before touching `source`; a mismatch leaves it untouched.
+        let got = hash_file(source, cancel)?;
+        if got != hash {
+            return Err(StoreError::HashMismatch {
+                path: source.to_owned(),
+                want: hash,
+                got,
+            });
+        }
+
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).map_err(|source_err| StoreError::Io {
+                path: parent.to_owned(),
+                source: source_err,
+            })?;
+        }
+        let staging = tmp_dir(&self.root);
+        std::fs::create_dir_all(&staging).map_err(|source_err| StoreError::Io {
+            path: staging.clone(),
+            source: source_err,
+        })?;
+
+        // Mode must be read before any move below -- once the rename or
+        // remove happens, `source` no longer exists to stat.
+        let source_mode = std::fs::metadata(source)
+            .map_err(|source_err| StoreError::Io {
+                path: source.to_owned(),
+                source: source_err,
+            })?
+            .permissions()
+            .mode();
+
+        let stage_dir = tempfile::Builder::new()
+            .prefix("git-sfs-adopt-")
+            .tempdir_in(&staging)
+            .map_err(|source| StoreError::Io {
+                path: staging,
+                source,
+            })?;
+        let tmp_path = Utf8PathBuf::from_path_buf(stage_dir.path().join("object"))
+            .expect("temporary names in a UTF-8 cache root are UTF-8");
+        stage_adopt_source(source, &tmp_path, hash, cancel, |src, dst| {
+            std::fs::rename(src, dst)
+        })?;
+
+        match finish_adoption(&tmp_path, &dst, source_mode, &mut operation) {
+            Ok(()) => {}
+            Err(AdoptFailure::Published(error)) => {
+                return Err(StoreError::Io {
+                    path: dst,
+                    source: io::Error::other(format!(
+                        "complete cache object published, but durability check failed: {error}"
+                    )),
+                });
+            }
+            Err(AdoptFailure::Staged(error)) => {
+                return Err(recover_failed_adoption(
+                    stage_dir,
+                    &tmp_path,
+                    source,
+                    source_mode,
+                    error,
+                    &mut operation,
+                ));
+            }
+        }
+
+        Ok(CacheEntry { hash })
+    }
+}
+
 impl Store for FsStore {
     fn object_path(&self, hash: Sha256) -> Utf8PathBuf {
         object_path(&self.root, hash)
@@ -619,97 +715,7 @@ impl Store for FsStore {
         hash: Sha256,
         cancel: &Cancel,
     ) -> Result<CacheEntry, StoreError> {
-        let dst = self.object_path(hash);
-
-        if let Some(entry) = self.verified(hash, cancel)? {
-            // Already cached under this hash. Unless `source` literally *is*
-            // that cache object (dev+ino identity, not path text -- a
-            // symlink or `..` can make two different-looking paths the same
-            // file), it is now a redundant duplicate that `adopt`'s "source
-            // is consumed" contract requires removing.
-            if !same_file(source, &dst)? {
-                std::fs::remove_file(source).map_err(|source_err| StoreError::Io {
-                    path: source.to_owned(),
-                    source: source_err,
-                })?;
-            }
-            return Ok(entry);
-        }
-
-        // Verify before touching `source`; a mismatch leaves it untouched.
-        let got = hash_file(source, cancel)?;
-        if got != hash {
-            return Err(StoreError::HashMismatch {
-                path: source.to_owned(),
-                want: hash,
-                got,
-            });
-        }
-
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent).map_err(|source_err| StoreError::Io {
-                path: parent.to_owned(),
-                source: source_err,
-            })?;
-        }
-        let staging = tmp_dir(&self.root);
-        std::fs::create_dir_all(&staging).map_err(|source_err| StoreError::Io {
-            path: staging.clone(),
-            source: source_err,
-        })?;
-
-        // Mode must be read before any move below -- once the rename or
-        // remove happens, `source` no longer exists to stat.
-        let source_mode = std::fs::metadata(source)
-            .map_err(|source_err| StoreError::Io {
-                path: source.to_owned(),
-                source: source_err,
-            })?
-            .permissions()
-            .mode();
-
-        // Deterministic name: two concurrent adopts of the same hash are
-        // serialized by the caller's command lock, so collision is not a
-        // concern, and a leftover from a crashed prior run is overwritten by
-        // the rename/create below.
-        let tmp_path = staging.join(format!(".{}.adopt", hash.to_hex()));
-
-        stage_adopt_source(source, &tmp_path, hash, cancel, |src, dst| {
-            std::fs::rename(src, dst)
-        })?;
-
-        let mut perms = std::fs::metadata(&tmp_path)
-            .map_err(|source_err| StoreError::Io {
-                path: tmp_path.clone(),
-                source: source_err,
-            })?
-            .permissions();
-        perms.set_mode(source_mode & !0o222);
-        std::fs::set_permissions(&tmp_path, perms).map_err(|source_err| StoreError::Io {
-            path: tmp_path.clone(),
-            source: source_err,
-        })?;
-        // Durability before publish, matching `store()`.
-        File::open(&tmp_path)
-            .and_then(|f| f.sync_all())
-            .map_err(|source_err| StoreError::Io {
-                path: tmp_path.clone(),
-                source: source_err,
-            })?;
-
-        std::fs::rename(&tmp_path, &dst).map_err(|source_err| StoreError::Io {
-            path: dst.clone(),
-            source: source_err,
-        })?;
-
-        if let Some(parent) = dst.parent() {
-            fsync_dir(parent).map_err(|source_err| StoreError::Io {
-                path: parent.to_owned(),
-                source: source_err,
-            })?;
-        }
-
-        Ok(CacheEntry { hash })
+        self.adopt_with_operation(source, hash, cancel, apply_adopt_operation)
     }
 
     fn remove_object(&self, hash: Sha256) -> Result<(), StoreError> {
@@ -821,6 +827,123 @@ fn persist_store_temp(
         })?;
     }
     Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum AdoptOperation<'a> {
+    Protect {
+        path: &'a Utf8Path,
+        mode: u32,
+    },
+    SyncFile(&'a Utf8Path),
+    Rename {
+        from: &'a Utf8Path,
+        to: &'a Utf8Path,
+    },
+    Restore {
+        staged: &'a Utf8Path,
+        source: &'a Utf8Path,
+    },
+    SyncDirectory(&'a Utf8Path),
+}
+
+impl AdoptOperation<'_> {
+    fn execute(self, operation: &mut impl FnMut(Self) -> io::Result<()>) -> Result<(), StoreError> {
+        let path = match self {
+            Self::Protect { path, .. } | Self::SyncFile(path) | Self::SyncDirectory(path) => path,
+            Self::Rename { to, .. } => to,
+            Self::Restore { source, .. } => source,
+        };
+        operation(self).map_err(|source| StoreError::Io {
+            path: path.to_owned(),
+            source,
+        })
+    }
+}
+
+fn apply_adopt_operation(operation: AdoptOperation<'_>) -> io::Result<()> {
+    match operation {
+        AdoptOperation::Protect { path, mode } => {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        }
+        AdoptOperation::SyncFile(path) => File::open(path)?.sync_all(),
+        AdoptOperation::Rename { from, to } => std::fs::rename(from, to),
+        AdoptOperation::Restore { staged, source } => {
+            // Refuse to overwrite a source path recreated after staging.
+            std::fs::hard_link(staged, source)?;
+            std::fs::remove_file(staged)
+        }
+        AdoptOperation::SyncDirectory(path) => fsync_dir(path),
+    }
+}
+
+// Publication determines where the complete bytes live after an error.
+enum AdoptFailure {
+    Staged(StoreError),
+    Published(StoreError),
+}
+
+fn finish_adoption(
+    staged: &Utf8Path,
+    destination: &Utf8Path,
+    source_mode: u32,
+    operation: &mut impl FnMut(AdoptOperation<'_>) -> io::Result<()>,
+) -> Result<(), AdoptFailure> {
+    for step in [
+        AdoptOperation::Protect {
+            path: staged,
+            mode: source_mode & !0o222,
+        },
+        AdoptOperation::SyncFile(staged),
+        AdoptOperation::Rename {
+            from: staged,
+            to: destination,
+        },
+    ] {
+        step.execute(operation).map_err(AdoptFailure::Staged)?;
+    }
+    let parent = destination
+        .parent()
+        .expect("cache object paths have a parent");
+    AdoptOperation::SyncDirectory(parent)
+        .execute(operation)
+        .map_err(AdoptFailure::Published)
+}
+
+fn recover_failed_adoption(
+    staging: tempfile::TempDir,
+    staged: &Utf8Path,
+    source: &Utf8Path,
+    source_mode: u32,
+    cause: StoreError,
+    operation: &mut impl FnMut(AdoptOperation<'_>) -> io::Result<()>,
+) -> StoreError {
+    if let Err(recovery) = (AdoptOperation::Restore { staged, source }).execute(operation) {
+        // Stale-file cleanup skips directories. Retain the sole copy on disk
+        // when moving it back fails, including a cross-device recovery.
+        let retained = staging.keep();
+        return StoreError::Io {
+            path: staged.to_owned(),
+            source: io::Error::other(format!(
+                "adoption failed: {cause}; restoring source failed: {recovery}; recovery directory retained at {}",
+                retained.display()
+            )),
+        };
+    }
+    if let Err(recovery) = (AdoptOperation::Protect {
+        path: source,
+        mode: source_mode,
+    })
+    .execute(operation)
+    {
+        return StoreError::Io {
+            path: source.to_owned(),
+            source: io::Error::other(format!(
+                "adoption failed: {cause}; source bytes restored, but restoring permissions failed: {recovery}"
+            )),
+        };
+    }
+    cause
 }
 
 fn stage_adopt_source(
@@ -1203,6 +1326,183 @@ mod tests {
             std::fs::read(store.root.join("files")).unwrap(),
             b"unexpected metadata"
         );
+    }
+
+    #[test]
+    fn adoption_failures_before_publication_restore_the_source_and_allow_retry() {
+        for failed_step in 0..3 {
+            let cache = tempfile::tempdir().unwrap();
+            let inputs = tempfile::tempdir().unwrap();
+            let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+            let content = b"only original copy";
+            let source = write_temp_file(&inputs, "source", content);
+            let source_mode = std::fs::metadata(&source).unwrap().permissions().mode();
+            let hash = hash_of(content);
+            let mut step = 0;
+
+            let error = store
+                .adopt_with_operation(&source, hash, &Cancel::new(), |operation| {
+                    let current = step;
+                    step += 1;
+                    if current == failed_step {
+                        return Err(io::Error::other("injected adoption failure"));
+                    }
+                    apply_adopt_operation(operation)
+                })
+                .unwrap_err();
+
+            assert!(
+                matches!(error, StoreError::Io { source, .. } if source.to_string() == "injected adoption failure")
+            );
+            assert_eq!(std::fs::read(&source).unwrap(), content);
+            assert_eq!(
+                std::fs::metadata(&source).unwrap().permissions().mode(),
+                source_mode
+            );
+            assert!(!store.object_path(hash).exists());
+            assert_eq!(std::fs::read_dir(tmp_dir(&store.root)).unwrap().count(), 0);
+            store.adopt(&source, hash, &Cancel::new()).unwrap();
+            assert_eq!(std::fs::read(store.object_path(hash)).unwrap(), content);
+            assert!(!source.exists());
+        }
+    }
+
+    #[test]
+    fn adoption_directory_sync_failure_leaves_a_complete_protected_object() {
+        let cache = tempfile::tempdir().unwrap();
+        let inputs = tempfile::tempdir().unwrap();
+        let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+        let content = b"published bytes";
+        let source = write_temp_file(&inputs, "source", content);
+        let hash = hash_of(content);
+
+        let error = store
+            .adopt_with_operation(&source, hash, &Cancel::new(), |operation| {
+                if matches!(operation, AdoptOperation::SyncDirectory(_)) {
+                    return Err(io::Error::other("directory sync failed"));
+                }
+                apply_adopt_operation(operation)
+            })
+            .unwrap_err();
+
+        assert!(matches!(error, StoreError::Io { path, source }
+                if path == store.object_path(hash)
+                && source.to_string().contains("complete cache object published")
+                && source.to_string().contains("directory sync failed")));
+        assert!(!source.exists());
+        let destination = store.object_path(hash);
+        assert_eq!(std::fs::read(&destination).unwrap(), content);
+        assert_eq!(
+            std::fs::metadata(&destination)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o222,
+            0
+        );
+        assert_eq!(std::fs::read_dir(tmp_dir(&store.root)).unwrap().count(), 0);
+        store.adopt(&destination, hash, &Cancel::new()).unwrap();
+    }
+
+    #[test]
+    fn failed_source_recovery_retains_bytes_beyond_stale_cleanup() {
+        let cache = tempfile::tempdir().unwrap();
+        let inputs = tempfile::tempdir().unwrap();
+        let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+        let content = b"must survive cleanup";
+        let source = write_temp_file(&inputs, "source", content);
+        File::open(&source)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        let hash = hash_of(content);
+
+        let error = store
+            .adopt_with_operation(&source, hash, &Cancel::new(), |operation| {
+                if matches!(
+                    operation,
+                    AdoptOperation::SyncFile(_) | AdoptOperation::Restore { .. }
+                ) {
+                    return Err(io::Error::other("injected recovery failure"));
+                }
+                apply_adopt_operation(operation)
+            })
+            .unwrap_err();
+
+        let StoreError::Io {
+            path: retained,
+            source: reason,
+        } = error
+        else {
+            panic!("expected recovery error")
+        };
+        assert!(reason.to_string().contains("recovery directory retained"));
+        assert!(!source.exists());
+        assert!(!store.object_path(hash).exists());
+        assert_eq!(
+            purge_stale_tmp_files(&store.root, SystemTime::now()).unwrap(),
+            0
+        );
+        assert_eq!(std::fs::read(&retained).unwrap(), content);
+        store.adopt(&retained, hash, &Cancel::new()).unwrap();
+        assert_eq!(std::fs::read(store.object_path(hash)).unwrap(), content);
+    }
+
+    #[test]
+    fn adoption_recovery_never_overwrites_a_recreated_source_path() {
+        let cache = tempfile::tempdir().unwrap();
+        let inputs = tempfile::tempdir().unwrap();
+        let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+        let source = write_temp_file(&inputs, "source", b"original bytes");
+        let hash = hash_of(b"original bytes");
+
+        let error = store
+            .adopt_with_operation(&source, hash, &Cancel::new(), |operation| {
+                if matches!(operation, AdoptOperation::SyncFile(_)) {
+                    std::fs::write(&source, b"new caller-owned bytes").unwrap();
+                    return Err(io::Error::other("sync failed"));
+                }
+                apply_adopt_operation(operation)
+            })
+            .unwrap_err();
+
+        let StoreError::Io { path: retained, .. } = error else {
+            panic!("expected retained recovery file")
+        };
+        assert_eq!(std::fs::read(&source).unwrap(), b"new caller-owned bytes");
+        assert_eq!(std::fs::read(&retained).unwrap(), b"original bytes");
+        assert!(!store.object_path(hash).exists());
+        assert_eq!(
+            purge_stale_tmp_files(&store.root, SystemTime::now()).unwrap(),
+            0
+        );
+        assert_eq!(std::fs::read(&retained).unwrap(), b"original bytes");
+    }
+
+    #[test]
+    fn failed_permission_restoration_reports_where_the_source_bytes_survive() {
+        let cache = tempfile::tempdir().unwrap();
+        let inputs = tempfile::tempdir().unwrap();
+        let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+        let source = write_temp_file(&inputs, "source", b"source bytes");
+        let hash = hash_of(b"source bytes");
+
+        let error = store
+            .adopt_with_operation(&source, hash, &Cancel::new(), |operation| {
+                if matches!(operation, AdoptOperation::SyncFile(_))
+                    || matches!(operation, AdoptOperation::Protect { path, .. } if path == source)
+                {
+                    return Err(io::Error::other("injected metadata failure"));
+                }
+                apply_adopt_operation(operation)
+            })
+            .unwrap_err();
+
+        assert!(matches!(error, StoreError::Io { path, source: reason }
+            if path == source && reason.to_string().contains("source bytes restored")));
+        assert_eq!(std::fs::read(&source).unwrap(), b"source bytes");
+        assert!(!store.object_path(hash).exists());
+        assert_eq!(std::fs::read_dir(tmp_dir(&store.root)).unwrap().count(), 0);
     }
 
     #[test]
