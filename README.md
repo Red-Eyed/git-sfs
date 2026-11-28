@@ -26,37 +26,22 @@ loudly when referenced files are missing.
 
 ## Install
 
-Install both `git-sfs` and `rclone` from PyPI:
+Install from [PyPI](https://pypi.org/project/git-sfs/) with uv:
 
 ```sh
 uv tool install git-sfs
 ```
 
-Or use the standalone installer:
+Prebuilt wheels bundle both `git-sfs` and `rclone` for macOS and Linux on ARM64
+and x86_64. Upgrade both with `uv tool upgrade git-sfs`.
 
-```sh
-curl -LsSf https://raw.githubusercontent.com/Red-Eyed/git-sfs/main/scripts/install.sh | sh
-```
-
-If `raw.githubusercontent.com` is blocked (corporate proxy), use the release asset URL instead:
-
-```sh
-curl -LsSf https://github.com/Red-Eyed/git-sfs/releases/latest/download/install.sh | sh
-```
-
-Prebuilt binaries for macOS and Linux (arm64 and x86_64). Windows is not supported — git-sfs relies on symlinks, which require elevated privileges on Windows. Installs `rclone` too if not already on `PATH`.
-See [docs/installation.md](docs/installation.md) for proxy, CA bundle, and source-build options.
-
-Build from source:
-
-```sh
-cargo install --path crates/git-sfs --locked
-```
+See the [installation guide](docs/installation.md) for prereleases, proxies,
+and other installation methods.
 
 ## Quick start
 
-> **Prerequisites:** `rclone` installed and configured with at least one remote.
-> See [docs/remotes.md](docs/remotes.md) for setup instructions.
+Configure the bundled rclone with `rclone config` before syncing files.
+See [remote setup](docs/remotes.md) for instructions.
 
 ```sh
 git-sfs init                    # create .git-sfs/config.toml

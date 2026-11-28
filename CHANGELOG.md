@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.0.7
+
+### Documentation
+
+- Make PyPI installation and uv upgrades the README's primary workflow, clarify
+  that rclone is bundled, and link other installation methods from the guide.
+
 ## v2.0.6
 
 ### Bug Fixes

@@ -19,8 +19,8 @@
 
 ## Quick start
 
-> **Prerequisites:** `rclone` installed and configured with at least one remote.
-> See [docs/remotes.md](docs/remotes.md) for setup instructions.
+Configure the bundled rclone with `rclone config` before syncing files.
+See [remote setup](docs/remotes.md) for instructions.
 
 ```sh
 git-sfs init                    # create .git-sfs/config.toml
