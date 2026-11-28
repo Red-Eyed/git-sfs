@@ -1106,6 +1106,106 @@ mod tests {
     }
 
     #[test]
+    fn explicit_rehash_repairs_valid_writable_objects_and_rejects_read_only_corruption() {
+        let cache = tempfile::tempdir().unwrap();
+        let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+        let hash = hash_of(b"valid");
+        let path = store.object_path(hash);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"valid").unwrap();
+
+        let entry = store.rehash_object(hash, &Cancel::new()).unwrap().unwrap();
+
+        assert_eq!(entry.hash(), hash);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o222,
+            0
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::write(&path, b"wrong").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let error = store.rehash_object(hash, &Cancel::new()).unwrap_err();
+        assert!(matches!(error, StoreError::HashMismatch { want, got, .. }
+            if want == hash && got == hash_of(b"wrong")));
+        assert_eq!(std::fs::read(&path).unwrap(), b"wrong");
+    }
+
+    #[test]
+    fn trusted_duplicate_download_preserves_the_cached_object_even_when_source_aliases_it() {
+        let cache = tempfile::tempdir().unwrap();
+        let source_dir = tempfile::tempdir().unwrap();
+        let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+        let source = write_temp_file(&source_dir, "original", b"cached bytes");
+        let hash = hash_of(b"cached bytes");
+        store.store(&source, hash, &Cancel::new()).unwrap();
+        let duplicate = write_temp_file(&source_dir, "download", b"unneeded download");
+
+        store
+            .accept_trusted_download(&duplicate, hash, &Cancel::new())
+            .unwrap();
+
+        assert!(!duplicate.exists());
+        let cached = store.object_path(hash);
+        store
+            .accept_trusted_download(&cached, hash, &Cancel::new())
+            .unwrap();
+        assert_eq!(std::fs::read(&cached).unwrap(), b"cached bytes");
+        assert_eq!(
+            std::fs::metadata(&cached).unwrap().permissions().mode() & 0o222,
+            0
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), b"cached bytes");
+    }
+
+    #[test]
+    fn cache_listing_ignores_non_objects_and_wrong_hash_prefixes() {
+        let cache = tempfile::tempdir().unwrap();
+        let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+        let root = store.root.join("files/sha256");
+        std::fs::create_dir_all(&root).unwrap();
+        let hash = hash_of(b"cached bytes");
+        let path = store.object_path(hash);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"cached bytes").unwrap();
+        std::fs::write(path.parent().unwrap().join("not-an-object"), b"ignore").unwrap();
+        std::fs::write(root.join("plain-file"), b"ignore").unwrap();
+        let wrong_prefix = root.join("wrong-prefix");
+        std::fs::create_dir(&wrong_prefix).unwrap();
+        std::fs::write(wrong_prefix.join(hash.to_hex()), b"ignore").unwrap();
+        std::os::unix::fs::symlink(path.parent().unwrap(), root.join("alias")).unwrap();
+
+        assert_eq!(store.object_hashes().unwrap(), vec![hash]);
+        assert_eq!(std::fs::read(&path).unwrap(), b"cached bytes");
+    }
+
+    #[test]
+    fn malformed_cache_metadata_is_an_error_rather_than_an_empty_cache() {
+        let cache = tempfile::tempdir().unwrap();
+        let root = Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap();
+        std::fs::write(root.join("files"), b"unexpected metadata").unwrap();
+        let store = FsStore::new(root);
+        let hash = hash_of(b"missing object");
+
+        assert!(matches!(
+            store.object_size(hash),
+            Err(StoreError::Io { .. })
+        ));
+        assert!(matches!(store.object_hashes(), Err(StoreError::Io { .. })));
+        assert!(matches!(
+            store.verified(hash, &Cancel::new()),
+            Err(StoreError::Io { .. })
+        ));
+        assert!(matches!(
+            store.rehash_object(hash, &Cancel::new()),
+            Err(StoreError::Io { .. })
+        ));
+        assert_eq!(
+            std::fs::read(store.root.join("files")).unwrap(),
+            b"unexpected metadata"
+        );
+    }
+
+    #[test]
     fn an_absent_object_is_none_not_an_error() {
         let cache = tempfile::tempdir().unwrap();
         let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());

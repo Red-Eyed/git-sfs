@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.0.5
+
+### Improvements
+
+- Exercise file and directory moves through the CLI, including collision
+  rejection, link retargeting, and preservation of cached bytes.
+- Test doctor failures for invalid configuration, disabled symlinks, version
+  floors, missing remote configuration, and invalid cache bindings.
+- Test explicit cache rehashing, duplicate download adoption, and rejection of
+  non-object entries during cache listing.
+- Verify that a move import preserves its source when an existing cache object
+  is corrupt and can retry after repair.
+- Confirm that malformed cache metadata produces errors instead of empty-cache
+  results, and rejected move inputs preserve files.
+
 ## v2.0.4
 
 ### Improvements

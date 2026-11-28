@@ -66,6 +66,8 @@ main() {
   scenario_filesystem_workflows
   scenario_import_workflows
   scenario_cache_eviction
+  scenario_move_safety
+  scenario_doctor_failures
   scenario_rclone_workflow
   assert_repo_root_clean
   echo "workflow suite ok"

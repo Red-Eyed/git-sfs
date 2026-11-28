@@ -447,6 +447,142 @@ scenario_rclone_workflow() {
   assert_eq "$(cat "$clone/data/nested/two.bin")" "two" "rclone roundtrip file two"
 }
 
+scenario_move_safety() {
+  note "move safety and command reports"
+  local repo="$FIXTURE_ROOT/move-safety"
+  local cache="$WORK/move-safety-cache"
+  init_repo "$repo" "$cache"
+  (
+    cd "$repo"
+    mkdir -p data/nested
+    printf 'dataset bytes' > data/nested/source.bin
+    git_sfs add data
+    local hash output
+    hash="$(hash_from_link "$repo" data/nested/source.bin)"
+    output="$("$INSTALL_DIR/git-sfs" mv data/nested/source.bin renamed.bin)"
+    assert_contains "$output" 'moved data/nested/source.bin -> renamed.bin' "move reports the new location"
+    [ ! -L data/nested/source.bin ] || fail "move left the old symlink"
+    assert_eq "$(cat renamed.bin)" 'dataset bytes' "file move preserves readable bytes"
+    assert_eq "$(resolve_symlink_target renamed.bin)" "$(cache_file_for "$cache" "$hash")" "file move retargets the cache link"
+    printf 'keep destination' > occupied.bin
+    if git_sfs mv renamed.bin occupied.bin >/dev/null 2>&1; then
+      fail "move overwrote an occupied destination"
+    fi
+    assert_eq "$(cat occupied.bin)" 'keep destination' "rejected move preserves destination"
+    assert_eq "$(cat renamed.bin)" 'dataset bytes' "rejected move preserves source"
+    if git_sfs mv occupied.bin untracked-target.bin >/dev/null 2>&1; then
+      fail "move accepted an unmanaged regular file"
+    fi
+    assert_eq "$(cat occupied.bin)" 'keep destination' "unmanaged move preserves source"
+    [ ! -e untracked-target.bin ] || fail "unmanaged move created a destination"
+    if git_sfs mv absent.bin missing-target.bin >/dev/null 2>&1; then
+      fail "move accepted a missing source"
+    fi
+    [ ! -e missing-target.bin ] || fail "missing source move created a destination"
+    if git_sfs mv "$(cache_file_for "$cache" "$hash")" outside-target.bin >/dev/null 2>&1; then
+      fail "move accepted a source outside the repository"
+    fi
+    assert_eq "$(cat renamed.bin)" 'dataset bytes' "rejected external move preserves cached bytes"
+    [ ! -e outside-target.bin ] || fail "external move created a destination"
+    git_sfs mv renamed.bin data/nested/restored.bin
+    git_sfs mv data relocated
+    assert_eq "$(cat relocated/nested/restored.bin)" 'dataset bytes' "directory move preserves readable bytes"
+    assert_eq "$(hash_from_link "$repo" relocated/nested/restored.bin)" "$hash" "directory move preserves object identity"
+    git_sfs verify relocated >/dev/null
+    local incoming cached
+    incoming="$WORK/move-safety-incoming.bin"
+    cached="$(cache_file_for "$cache" "$hash")"
+    printf 'dataset bytes' > "$incoming"
+    chmod u+w "$cached"
+    printf 'corrupt' > "$cached"
+    if output="$("$INSTALL_DIR/git-sfs" import --move "$incoming" recovered.bin 2>&1)"; then
+      fail "move import accepted a corrupt existing cache object"
+    fi
+    assert_contains "$output" 'corrupt' "import reports the corrupt cache object"
+    assert_eq "$(cat "$incoming")" 'dataset bytes' "failed import preserves the valid source"
+    [ ! -L recovered.bin ] || fail "failed import published a destination"
+    assert_eq "$(cat "$cached")" 'corrupt' "failed import leaves existing cache bytes untouched"
+    printf 'dataset bytes' > "$cached"
+    chmod a-w "$cached"
+    git_sfs import --move "$incoming" recovered.bin
+    [ ! -e "$incoming" ] || fail "successful retry did not consume the source"
+    assert_eq "$(cat recovered.bin)" 'dataset bytes' "import retries after repairing the cache"
+    output="$(git_sfs remotes --json)"
+    assert_contains "$output" '"remotes"' "remotes exposes machine-readable output"
+    output="$(git_sfs help)"
+    assert_contains "$output" 'Usage:' "help remains reachable as a command"
+    output="$(git_sfs llms-txt)"
+    assert_contains "$output" '# git-sfs' "embedded reference remains available"
+  )
+}
+
+assert_doctor_failure() {
+  local expected="$1"
+  shift
+  local output
+  if output="$(git_sfs doctor "$@" 2>&1)"; then
+    fail "doctor accepted an invalid setup: $expected"
+  fi
+  assert_contains "$output" 'FAIL' "doctor identifies the failed check"
+  assert_contains "$output" "$expected" "doctor explains the setup failure"
+}
+
+scenario_doctor_failures() {
+  note "doctor diagnoses invalid configuration and cache bindings"
+  (
+    local outside
+    outside="$(mktemp -d)"
+    trap 'rmdir "$outside"' EXIT
+    cd "$outside"
+    assert_doctor_failure 'not a git repository'
+  )
+  local repo="$FIXTURE_ROOT/doctor-failures"
+  local cache="$WORK/doctor-failures-cache"
+  local remote="$REMOTE_ROOT/doctor-failures"
+  mkdir -p "$remote"
+  init_repo "$repo" "$cache"
+  write_local_remote_config "$repo" "$remote"
+  (
+    cd "$repo"
+    git_sfs doctor >/dev/null
+    mv .git-sfs/config.toml "$WORK/doctor-valid.toml"
+    assert_doctor_failure 'config file not found'
+    printf 'version = "unfinished\n' > .git-sfs/config.toml
+    assert_doctor_failure 'TOML'
+    cp "$WORK/doctor-valid.toml" .git-sfs/config.toml
+    git config core.symlinks false
+    assert_doctor_failure 'core.symlinks is false'
+    git config core.symlinks invalid
+    assert_doctor_failure 'git config failed'
+    git config core.symlinks true
+    assert_doctor_failure 'not configured' --remote absent
+    printf '\nmin_rclone_version = "9999.0.0"\n' >> .git-sfs/config.toml
+    assert_doctor_failure 'rclone version'
+    cp "$WORK/doctor-valid.toml" .git-sfs/config.toml
+    printf '\nmin_rclone_version = "1.0.0"\n' >> .git-sfs/config.toml
+    git_sfs doctor >/dev/null
+    local git_only="$WORK/doctor-git-only"
+    mkdir -p "$git_only"
+    ln -s "$(command -v git)" "$git_only/git"
+    PATH="$git_only" assert_doctor_failure 'rclone not found on PATH'
+    write_rclone_config "$repo" local "$remote" missing-rclone.conf
+    assert_doctor_failure 'file not found'
+    write_rclone_config "$repo" unconfigured "$remote" "$WORK/rclone-local.conf"
+    assert_doctor_failure 'remote backend'
+    write_rclone_config "$repo" local "$remote/absent" "$WORK/rclone-local.conf"
+    assert_doctor_failure 'remote path'
+    cp "$WORK/doctor-valid.toml" .git-sfs/config.toml
+    mv .git-sfs/cache .git-sfs/cache.saved
+    assert_doctor_failure 'cache'
+    printf 'not a directory' > "$WORK/doctor-cache-file"
+    ln -s "$WORK/doctor-cache-file" .git-sfs/cache
+    assert_doctor_failure 'not a directory'
+    rm .git-sfs/cache
+    mv .git-sfs/cache.saved .git-sfs/cache
+    git_sfs doctor >/dev/null
+  )
+}
+
 scenario_cache_eviction() {
   note "cache eviction and pull restoration"
   local repo="$FIXTURE_ROOT/cache-eviction"
