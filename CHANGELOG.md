@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.0.2
+
+### Improvements
+
+- Add coverage-report, PyPI, documentation, and MIT license badges alongside CI
+  status.
+- Report Rust unit and installed-command workflow coverage locally and in CI,
+  with downloadable HTML and LCOV reports and optional Codecov upload.
+- Run cancellation, cache integrity, downgrade, and contract checks in CI.
+
 ## v2.0.1
 
 ### Improvements

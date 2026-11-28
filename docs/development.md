@@ -61,6 +61,36 @@ just bench
 
 Coverage is reported for visibility. Do not add tests only to raise the number.
 
+## Code coverage
+
+```sh
+just coverage
+```
+
+The script installs missing coverage tools and rclone, builds in the isolated
+`target/coverage/` directory, and merges workspace unit tests with the shell
+workflow suite against the instrumented binary. It writes `lcov.info`,
+`summary.json`, and a browsable `html/index.html` under that directory. It
+cleans previous coverage data on each run to avoid accumulating stale results.
+
+The Linux Coverage workflow runs the same script, shows the measured line
+coverage in its run summary, and attaches a `coverage-report` artifact. The
+README coverage badge links to these runs; it reports workflow status rather
+than a coverage percentage. This measures executed Rust code, including the
+CLI exercised by the workflows. It does not measure shell/Python source or
+replace the cancellation, corruption, downgrade, and contract checks in CI.
+Coverage has no percentage gate while the baseline is being established.
+
+Codecov upload is optional. To enable it, install the
+[Codecov GitHub app](https://github.com/apps/codecov) with access to this
+repository and set the repository Actions variable `CODECOV_ENABLED` to
+`true`. The workflow uses GitHub OIDC, so no upload token is needed. Upload
+failures then fail the Coverage workflow; the downloadable report remains
+available. Codecov project and patch statuses are informational, and pull
+request comments are disabled. After the first successful upload, a measured
+percentage badge is available at
+`https://codecov.io/gh/Red-Eyed/git-sfs/branch/main/graph/badge.svg`.
+
 ## Release Snapshot
 
 Build local release archives:
@@ -112,7 +142,7 @@ target's Rust standard library. Explicit targets are `linux/amd64`,
 `linux/arm64`, `darwin/amd64`, and `darwin/arm64`. Build targets sequentially
 because Maturin reads a shared staging directory.
 
-The version comes from Cargo: `2.0.0` for this stable release. Maturin converts
+The version comes from Cargo workspace metadata. Maturin converts
 prerelease spellings when needed; the executable retains the Git tag form,
 such as `v2.0.0`.
 When updating the rclone pin, update both archive hashes and the smoke test's

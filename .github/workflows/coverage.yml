@@ -1,0 +1,61 @@
+name: Coverage
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    name: Rust unit and workflow coverage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable, 2026-07-16
+        with:
+          components: llvm-tools-preview
+
+      - uses: taiki-e/install-action@d7fc31c26763d448f2a8836afda46149eac7705d # cargo-llvm-cov
+        with:
+          tool: cargo-llvm-cov@0.9.2
+
+      - name: Generate coverage
+        run: bash scripts/coverage.sh
+
+      - name: Save coverage reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: |
+            target/coverage/lcov.info
+            target/coverage/summary.json
+            target/coverage/html/
+          if-no-files-found: error
+
+      - name: Summarize coverage
+        run: |
+          jq --raw-output '
+            .data[0].totals.lines |
+            "Rust line coverage: **\((.percent * 100 | round) / 100)%** " +
+            "(\(.covered)/\(.count) lines).\n\n" +
+            "Includes workspace unit tests and installed-command shell workflows. " +
+            "Download `coverage-report` for the HTML report and LCOV data."
+          ' target/coverage/summary.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload to Codecov
+        if: vars.CODECOV_ENABLED == 'true'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: target/coverage/lcov.info
+          disable_search: true
+          use_oidc: true
+          fail_ci_if_error: true

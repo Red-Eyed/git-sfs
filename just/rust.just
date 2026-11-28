@@ -10,6 +10,11 @@ fmt: rust-fmt
 [doc('unit tests')]
 test: rust-test
 
+[group('rust')]
+[doc('measure Rust unit and installed-command workflow coverage')]
+coverage:
+    bash scripts/coverage.sh
+
 [group('repo')]
 [doc('build all four Python wheels into dist/ (macOS host)')]
 build:
