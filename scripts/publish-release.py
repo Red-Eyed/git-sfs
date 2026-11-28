@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Creates a GitHub release with changelog notes and an install header."""
+"""Create GitHub releases with changelog notes and PyPI-first installation."""
 
 import argparse
 import re
@@ -9,7 +9,6 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-
 RELEASE_TAG = re.compile(
     r"^v(?P<base>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))"
     r"(?P<prerelease>-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
@@ -18,12 +17,15 @@ RELEASE_TAG = re.compile(
 
 @dataclass(frozen=True)
 class ReleaseSpec:
+    """Validated Git tag and release-channel policy for GitHub publication."""
+
     tag: str
     base_tag: str
     prerelease: bool
 
 
 def parse_release_spec(tag: str) -> ReleaseSpec:
+    """Reject malformed tags and identify prereleases before publishing."""
     match = RELEASE_TAG.fullmatch(tag)
     if match is None:
         raise ValueError(f"invalid release tag: {tag}")
@@ -35,6 +37,7 @@ def parse_release_spec(tag: str) -> ReleaseSpec:
 
 
 def extract_changelog_section(text: str, spec: ReleaseSpec) -> str:
+    """Prefer exact release notes, falling back to the base prerelease version."""
     section = extract_named_section(text, spec.tag)
     if section or not spec.prerelease:
         return section
@@ -42,6 +45,7 @@ def extract_changelog_section(text: str, spec: ReleaseSpec) -> str:
 
 
 def extract_named_section(text: str, version: str) -> str:
+    """Read one version section without including the following release."""
     section_lines: list[str] = []
     in_section = False
 
@@ -58,22 +62,40 @@ def extract_named_section(text: str, version: str) -> str:
 
 
 def build_notes(spec: ReleaseSpec, repository: str, changelog_section: str) -> str:
-    install_url = (
-        f"https://github.com/{repository}/releases/download/{spec.tag}/install.sh"
-    )
-    return (
-        f"## Install\n\n"
-        f"```sh\n"
-        f"curl -fsSL {install_url} | sh -s -- --version {spec.tag}\n"
-        f"```\n\n"
-        f"---\n\n"
-        f"{changelog_section}\n"
-    )
+    """Describe installation without implying the GitHub tag exists on PyPI."""
+    prerelease_option = " --prerelease allow" if spec.prerelease else ""
+    return f"""## Install from PyPI
+
+```sh
+uv tool install{prerelease_option} git-sfs
+```
+
+Upgrade with `uv tool upgrade{prerelease_option} git-sfs`. The prebuilt wheels bundle both git-sfs
+and rclone for macOS and Linux on ARM64 and x86_64.
+
+[PyPI package and available versions](https://pypi.org/project/git-sfs/)
+· [Installation guide](https://github.com/{repository}/blob/main/docs/installation.md)
+
+### Release artifacts
+
+This GitHub release records the source version and provides build artifacts.
+Attached wheels are available for maintainer publication or direct installation;
+the tar archives and installer support standalone installations. `SHA256SUMS`
+provides checksums for the attached wheels and archives.
+
+PyPI publication is a separate maintainer step. The commands above select the
+version currently available on PyPI, which may differ from the latest GitHub tag.
+
+---
+
+{changelog_section}
+"""
 
 
 def build_release_command(
     spec: ReleaseSpec, archives: list[Path], notes_file: str
 ) -> list[str]:
+    """Attach built artifacts and preserve GitHub's prerelease/latest policy."""
     command = [
         "gh",
         "release",
@@ -94,6 +116,7 @@ def build_release_command(
 
 
 def main() -> None:
+    """Publish the tagged GitHub release using its matching changelog entry."""
     parser = argparse.ArgumentParser()
     parser.add_argument("version")  # e.g. vX.Y.Z
     parser.add_argument("repository")  # e.g. owner/repo

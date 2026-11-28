@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0.8
+
+### Documentation
+
+- Generate GitHub release notes with PyPI installation and uv upgrades, label
+  attached build artifacts, and distinguish GitHub tags from PyPI availability.
+- Include prerelease opt-in flags in preview release installation instructions.
+
 ## v2.0.7
 
 ### Documentation
