@@ -136,7 +136,7 @@ pub fn status(
     let links = tracked_links(repo.scan(scope, cancel)?);
     let hashes = unique_hashes(&links);
     let states = inspect_objects(store, remote, &hashes, cancel)?;
-    Ok(build_report(links, states, remote.is_some()))
+    Ok(build_report(links, &states, remote.is_some()))
 }
 
 fn tracked_links(entries: Vec<ScannedEntry>) -> Vec<(Utf8PathBuf, Sha256)> {
@@ -220,7 +220,7 @@ impl RemoteLookup {
 
 fn build_report(
     links: Vec<(Utf8PathBuf, Sha256)>,
-    states: BTreeMap<Sha256, ObjectState>,
+    states: &BTreeMap<Sha256, ObjectState>,
     remote_checked: bool,
 ) -> StatusReport {
     let mut files = Vec::with_capacity(links.len());

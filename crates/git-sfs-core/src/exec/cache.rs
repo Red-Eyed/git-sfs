@@ -90,7 +90,7 @@ pub fn rm(
     paths: &[Utf8PathBuf],
     cancel: &Cancel,
 ) -> Result<CacheEviction> {
-    remove_selected(store, select_rm(repo, root, paths, cancel)?, cancel)
+    remove_selected(store, &select_rm(repo, root, paths, cancel)?, cancel)
 }
 
 fn select_rm(
@@ -131,7 +131,7 @@ fn select_rm(
 /// symlink cannot be validated. Deletion failures and cancellation can leave
 /// a partially completed batch, with every remaining object's bytes intact.
 pub fn prune(repo: &impl Repo, store: &impl Store, cancel: &Cancel) -> Result<CacheEviction> {
-    remove_selected(store, select_prune(repo, store, cancel)?, cancel)
+    remove_selected(store, &select_prune(repo, store, cancel)?, cancel)
 }
 
 fn select_prune(repo: &impl Repo, store: &impl Store, cancel: &Cancel) -> Result<BTreeSet<Sha256>> {
@@ -190,11 +190,11 @@ fn preview_selected(
 
 fn remove_selected(
     store: &impl Store,
-    selected: BTreeSet<Sha256>,
+    selected: &BTreeSet<Sha256>,
     cancel: &Cancel,
 ) -> Result<CacheEviction> {
     let mut total_bytes = 0u128;
-    for hash in &selected {
+    for hash in selected {
         cancel.check()?;
         let size = store.object_size(*hash)?.unwrap_or(0);
         store.remove_object(*hash)?;
@@ -498,7 +498,7 @@ mod tests {
             Err(Error::Canceled)
         ));
         assert!(matches!(
-            remove_selected(&fixture.store, BTreeSet::from([hash]), &cancel),
+            remove_selected(&fixture.store, &BTreeSet::from([hash]), &cancel),
             Err(Error::Canceled)
         ));
         assert!(fixture.store.object_path(hash).exists());
@@ -512,10 +512,10 @@ mod tests {
         let blocked_path = fixture.store.object_path(blocked);
         std::fs::create_dir_all(&blocked_path).unwrap();
         let selected = BTreeSet::from([first, blocked]);
-        assert!(remove_selected(&fixture.store, selected.clone(), &Cancel::new()).is_err());
+        assert!(remove_selected(&fixture.store, &selected, &Cancel::new()).is_err());
         assert!(!fixture.store.object_path(first).exists());
         assert!(blocked_path.is_dir());
         std::fs::remove_dir(&blocked_path).unwrap();
-        assert!(remove_selected(&fixture.store, selected, &Cancel::new()).is_ok());
+        assert!(remove_selected(&fixture.store, &selected, &Cancel::new()).is_ok());
     }
 }

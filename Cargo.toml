@@ -9,7 +9,7 @@ license = "MIT"
 repository = "https://github.com/Red-Eyed/git-sfs"
 # Cargo mirrors the release tag without its leading `v`; release binaries
 # embed and print the exact tag-shaped version through `GIT_SFS_VERSION`.
-version = "2.0.11"
+version = "2.0.12"
 
 [workspace.dependencies]
 git-sfs-core = { path = "crates/git-sfs-core" }
@@ -48,6 +48,18 @@ unsafe_code = "forbid"
 # silently. Denying it means discarding an error requires an `#[allow]` naming
 # the reason.
 let_underscore_must_use = "deny"
+# Enforce the mechanical ownership, allocation, and error-contract rules.
+redundant_clone = "deny"
+clone_on_ref_ptr = "deny"
+implicit_clone = "deny"
+inefficient_to_string = "deny"
+needless_pass_by_value = "deny"
+large_types_passed_by_value = "deny"
+trivially_copy_pass_by_ref = "deny"
+unnecessary_wraps = "deny"
+unnecessary_box_returns = "deny"
+missing_errors_doc = "deny"
+unwrap_used = "deny"
 
 [profile.release]
 strip = true

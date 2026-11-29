@@ -339,6 +339,11 @@ pub fn import(
 /// Ingests a validated plan, reporting completed files if execution fails.
 /// Storage verifies source bytes, and symlink creation refuses occupied paths;
 /// the plan does not snapshot file contents.
+///
+/// # Errors
+///
+/// Returns completed imports with the first storage, publication, or cancellation
+/// error. Previously completed imports remain valid.
 pub fn execute_import(
     store: &dyn Store,
     plan: ImportPlan,
@@ -470,6 +475,11 @@ fn publish(repo: &Utf8Path, dst: &Utf8Path, hash: Sha256) -> Result<(), ImportEr
 /// Multiple sources are placed under `dst` by basename. A single directory
 /// source retains its contents-only merge behavior; a single file uses its
 /// basename when `dst` is an existing directory or ends with `/`.
+///
+/// # Errors
+///
+/// Returns [`ImportError`] for unsupported or unreadable sources, conflicting or
+/// invalid destinations, or cancellation. Rejected plans leave files untouched.
 pub fn plan_import(
     repo: &Utf8Path,
     cwd: &Utf8Path,

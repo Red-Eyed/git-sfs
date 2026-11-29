@@ -239,7 +239,7 @@ impl FsRepo {
 impl Repo for FsRepo {
     fn scan(&self, scope: &Utf8Path, cancel: &Cancel) -> Result<Vec<ScannedEntry>, RepoError> {
         let root = resolve_scope(&self.repo, scope);
-        if is_symlink_scope(&self.repo, &root)? {
+        if is_symlink_scope(&self.repo, &root) {
             return Ok(vec![scan_symlink(&self.repo, &root)]);
         }
         let mut entries = Vec::new();
@@ -292,15 +292,14 @@ impl Repo for FsRepo {
     }
 }
 
-fn is_symlink_scope(repo: &Utf8Path, root: &Utf8Path) -> Result<bool, RepoError> {
+fn is_symlink_scope(repo: &Utf8Path, root: &Utf8Path) -> bool {
     let relative = root.strip_prefix(repo).unwrap_or(root);
     if should_skip(relative) {
-        return Ok(false);
+        return false;
     }
     match std::fs::symlink_metadata(root.as_std_path()) {
-        Ok(metadata) => Ok(metadata.file_type().is_symlink()),
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Ok(false),
+        Ok(metadata) => metadata.file_type().is_symlink(),
+        Err(_) => false,
     }
 }
 

@@ -282,7 +282,7 @@ mod tests {
         write_owner(&lock_path).unwrap();
 
         let (tx, rx) = mpsc::channel();
-        let waiter_dir = dir.clone();
+        let waiter_dir = dir;
         let handle = std::thread::spawn(move || {
             let cancel = Cancel::new();
             let result = Lock::acquire(&waiter_dir, LockName::Push, &cancel);
@@ -342,7 +342,7 @@ mod tests {
         // No owner file at all.
 
         let (tx, rx) = mpsc::channel();
-        let waiter_dir = dir.clone();
+        let waiter_dir = dir;
         std::thread::spawn(move || {
             let cancel = Cancel::new();
             // The test only cares that `acquire` returned, not which way --

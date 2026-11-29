@@ -1,0 +1,2 @@
+# Test setup and assertions deliberately stop immediately on unexpected errors.
+allow-unwrap-in-tests = true

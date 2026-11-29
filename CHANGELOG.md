@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.0.12
+
+### Developers
+
+- Enforce ownership, allocation, error-documentation, and production `unwrap`
+  rules through workspace Clippy lints; retain unwraps for test assertions.
+- Run local and CI Clippy and unit-test checks with all features enabled.
+- Remove redundant test clones, borrow read-only helper inputs, and simplify
+  an infallible repository helper.
+
 ## v2.0.11
 
 ### Bug Fixes

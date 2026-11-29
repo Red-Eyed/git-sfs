@@ -45,6 +45,10 @@ impl Cancel {
     /// This is the form work loops use, so that cancellation propagates as an
     /// ordinary `?` rather than as a separate branch someone has to remember to
     /// write.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Canceled`] if cancellation has been requested.
     pub fn check(&self) -> Result<()> {
         if self.is_canceled() {
             return Err(Error::Canceled);

@@ -1749,7 +1749,7 @@ exit 0
         )
         .with_rclone_bin(fixture.path().join("rclone").to_str().unwrap().to_owned());
 
-        let files_dir_utf8 = Utf8PathBuf::from_path_buf(files_dir.clone()).unwrap();
+        let files_dir_utf8 = Utf8PathBuf::from_path_buf(files_dir).unwrap();
         remote
             .copy_to_remote(&files_dir_utf8, std::slice::from_ref(&rel), &Cancel::new())
             .unwrap();
@@ -1792,7 +1792,7 @@ exit 0
         )
         .with_rclone_bin(fixture.path().join("rclone").to_str().unwrap().to_owned());
 
-        let files_dir_utf8 = Utf8PathBuf::from_path_buf(files_dir.clone()).unwrap();
+        let files_dir_utf8 = Utf8PathBuf::from_path_buf(files_dir).unwrap();
         remote
             .copy_to_remote(&files_dir_utf8, std::slice::from_ref(&rel), &Cancel::new())
             .unwrap();
@@ -1833,15 +1833,15 @@ exit 0
 
     #[test]
     fn truncated_staged_upload_is_not_published_and_retry_repairs_it() {
-        assert_staged_upload_failure("truncate-copy", RemoteSize::Bytes(0));
+        assert_staged_upload_failure("truncate-copy", &RemoteSize::Bytes(0));
     }
 
     #[test]
     fn missing_staged_upload_is_not_published_and_can_retry() {
-        assert_staged_upload_failure("drop-copy", RemoteSize::Absent);
+        assert_staged_upload_failure("drop-copy", &RemoteSize::Absent);
     }
 
-    fn assert_staged_upload_failure(fault: &str, observed: RemoteSize) {
+    fn assert_staged_upload_failure(fault: &str, observed: &RemoteSize) {
         let fixture = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
         let temp_dir = tempfile::tempdir().unwrap();
@@ -1867,7 +1867,7 @@ exit 0
 
         assert!(matches!(error, RemoteError::SizeMismatch {
             hash: got_hash, got, want, ..
-        } if got_hash == hash && want == content.len() as u64 && got == observed));
+        } if got_hash == hash && want == content.len() as u64 && &got == observed));
         assert!(!remote_root.join("files").join(&rel).exists());
         assert_eq!(std::fs::read(files_dir.join(&rel)).unwrap(), content);
         let log = std::fs::read_to_string(fixture.path().join("argv.log")).unwrap();
@@ -2079,14 +2079,14 @@ exit 0
         )
         .with_rclone_bin(fixture.path().join("rclone").to_str().unwrap().to_owned());
 
-        let files_dir_utf8 = Utf8PathBuf::from_path_buf(files_dir.clone()).unwrap();
+        let files_dir_utf8 = Utf8PathBuf::from_path_buf(files_dir).unwrap();
         let rel = Utf8PathBuf::from("sha256/ab/hash1");
         remote
             .copy_from_remote(&files_dir_utf8, std::slice::from_ref(&rel), &Cancel::new())
             .unwrap();
 
         assert_eq!(
-            std::fs::read(files_dir.join("sha256/ab/hash1")).unwrap(),
+            std::fs::read(files_dir_utf8.join("sha256/ab/hash1")).unwrap(),
             b"local original"
         );
         let log = std::fs::read_to_string(fixture.path().join("argv.log")).unwrap();

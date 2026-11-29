@@ -398,7 +398,7 @@ fn run_doctor(cli: &Cli, args: &DoctorArgs, cancel: &Cancel) -> Result<()> {
                 "rclone binary",
                 "rclone version",
             ]);
-            return finish_doctor(report);
+            return finish_doctor(&report);
         }
     };
 
@@ -418,7 +418,7 @@ fn run_doctor(cli: &Cli, args: &DoctorArgs, cancel: &Cancel) -> Result<()> {
                 "rclone binary",
                 "rclone version",
             ]);
-            return finish_doctor(report);
+            return finish_doctor(&report);
         }
     };
 
@@ -437,7 +437,7 @@ fn run_doctor(cli: &Cli, args: &DoctorArgs, cancel: &Cancel) -> Result<()> {
                 "rclone binary",
                 "rclone version",
             ]);
-            return finish_doctor(report);
+            return finish_doctor(&report);
         }
     };
 
@@ -449,7 +449,7 @@ fn run_doctor(cli: &Cli, args: &DoctorArgs, cancel: &Cancel) -> Result<()> {
         Err(err) => {
             report.fail("rclone binary", err);
             report.skip("rclone version");
-            return finish_doctor(report);
+            return finish_doctor(&report);
         }
     }
     check_rclone_version_for_doctor(&mut report, &config, cancel);
@@ -461,7 +461,7 @@ fn run_doctor(cli: &Cli, args: &DoctorArgs, cancel: &Cancel) -> Result<()> {
         &cache_root,
         cancel,
     );
-    finish_doctor(report)
+    finish_doctor(&report)
 }
 
 fn check_value<T>(
@@ -640,8 +640,8 @@ fn remote_url_for_doctor(remote_config: &RemoteConfig) -> String {
     )
 }
 
-fn finish_doctor(report: DoctorReport) -> Result<()> {
-    reporting::doctor_report(&report);
+fn finish_doctor(report: &DoctorReport) -> Result<()> {
+    reporting::doctor_report(report);
     if report.has_failures() {
         return Err(Error::Unavailable(format!(
             "doctor: {} check(s) failed",

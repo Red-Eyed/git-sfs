@@ -36,12 +36,12 @@ rust-fmt:
 [group('rust')]
 [doc('clippy for the Rust workspace, warnings denied')]
 rust-clippy:
-    {{cargo}} clippy --workspace --all-targets -- -D warnings
+    {{cargo}} clippy --workspace --all-targets --all-features -- -D warnings
 
 [group('rust')]
 [doc('Rust unit tests')]
 rust-test:
-    {{cargo}} test --workspace
+    {{cargo}} test --workspace --all-features
 
 [group('rust')]
 [doc('build ./target/release/git-sfs')]
