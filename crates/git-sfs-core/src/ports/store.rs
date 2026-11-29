@@ -360,6 +360,16 @@ impl FsStore {
         hash: Sha256,
         cancel: &Cancel,
     ) -> Result<CacheEntry, StoreError> {
+        self.accept_trusted_download_with_operation(source, hash, cancel, apply_adopt_operation)
+    }
+
+    fn accept_trusted_download_with_operation(
+        &self,
+        source: &Utf8Path,
+        hash: Sha256,
+        cancel: &Cancel,
+        mut operation: impl FnMut(AdoptOperation<'_>) -> io::Result<()>,
+    ) -> Result<CacheEntry, StoreError> {
         if let Some(entry) = self.verified(hash, cancel)? {
             if !same_file(source, &self.object_path(hash))? {
                 std::fs::remove_file(source).map_err(|source_err| StoreError::Io {
@@ -382,22 +392,26 @@ impl FsStore {
             source: source_err,
         })?;
 
-        let mut permissions = std::fs::metadata(source)
+        let source_mode = std::fs::metadata(source)
             .map_err(|source_err| StoreError::Io {
                 path: source.to_owned(),
                 source: source_err,
             })?
-            .permissions();
-        permissions.set_mode(permissions.mode() & !0o222);
-        std::fs::set_permissions(source, permissions).map_err(|source_err| StoreError::Io {
-            path: source.to_owned(),
-            source: source_err,
-        })?;
-
-        std::fs::rename(source, &dst).map_err(|source_err| StoreError::Io {
-            path: source.to_owned(),
-            source: source_err,
-        })?;
+            .permissions()
+            .mode();
+        // Trusting remote bytes skips hashing, not durable publication.
+        match finish_adoption(source, &dst, source_mode, &mut operation) {
+            Ok(()) => {}
+            Err(AdoptFailure::Staged(error)) => return Err(error),
+            Err(AdoptFailure::Published(error)) => {
+                return Err(StoreError::Io {
+                    path: dst,
+                    source: io::Error::other(format!(
+                        "complete cache object published, but durability check failed: {error}"
+                    )),
+                });
+            }
+        }
         Ok(CacheEntry { hash })
     }
 }
@@ -511,6 +525,7 @@ impl Store for FsStore {
             Err(source) => return Err(StoreError::Io { path, source }),
         };
 
+        require_regular_object(&path, &metadata)?;
         let mode = metadata.permissions().mode();
         if mode & 0o222 == 0 {
             // Read-only objects were either verified locally or accepted from
@@ -549,6 +564,7 @@ impl Store for FsStore {
             Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(source) => return Err(StoreError::Io { path, source }),
         };
+        require_regular_object(&path, &metadata)?;
         let got = hash_file(&path, cancel)?;
         if got != hash {
             return Err(StoreError::HashMismatch {
@@ -741,6 +757,19 @@ impl PullStore for FsStore {
             DownloadVerification::VerifySha256 => self.adopt(source, hash, cancel),
         }
     }
+}
+
+fn require_regular_object(path: &Utf8Path, metadata: &std::fs::Metadata) -> Result<(), StoreError> {
+    if !metadata.is_file() {
+        return Err(StoreError::Io {
+            path: path.to_owned(),
+            source: io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cache object is not a regular file",
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// Whether `a` and `b` name the same file, by device+inode rather than path
@@ -1251,6 +1280,104 @@ mod tests {
         assert!(matches!(error, StoreError::HashMismatch { want, got, .. }
             if want == hash && got == hash_of(b"wrong")));
         assert_eq!(std::fs::read(&path).unwrap(), b"wrong");
+    }
+
+    #[test]
+    fn cache_checks_reject_symlinks_without_changing_the_target() {
+        let cache = tempfile::tempdir().unwrap();
+        let inputs = tempfile::tempdir().unwrap();
+        let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+        let content = b"external bytes";
+        let target = write_temp_file(&inputs, "target", content);
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let hash = hash_of(content);
+        let path = store.object_path(hash);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+
+        for result in [
+            store.verified(hash, &Cancel::new()),
+            store.rehash_object(hash, &Cancel::new()),
+        ] {
+            assert!(matches!(result, Err(StoreError::Io { source, .. })
+                if source.kind() == io::ErrorKind::InvalidData));
+        }
+        assert_eq!(std::fs::read(&target).unwrap(), content);
+        assert_eq!(
+            std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        assert!(std::fs::symlink_metadata(path).unwrap().is_symlink());
+    }
+
+    #[test]
+    fn trusted_publication_failures_keep_complete_bytes_and_can_retry() {
+        for failed_step in ["file sync", "rename", "directory sync"] {
+            let cache = tempfile::tempdir().unwrap();
+            let store = FsStore::new(Utf8PathBuf::from_path_buf(cache.path().to_owned()).unwrap());
+            let source = write_temp_file(&cache, "download", b"trusted bytes");
+            let hash = hash_of(b"different bytes");
+            let destination = store.object_path(hash);
+            let mut file_synced = false;
+
+            let error = store
+                .accept_trusted_download_with_operation(
+                    &source,
+                    hash,
+                    &Cancel::new(),
+                    |operation| {
+                        let step = match operation {
+                            AdoptOperation::SyncFile(_) => "file sync",
+                            AdoptOperation::Rename { .. } => {
+                                assert!(file_synced);
+                                "rename"
+                            }
+                            AdoptOperation::SyncDirectory(_) => {
+                                assert!(!source.exists());
+                                assert_eq!(std::fs::read(&destination).unwrap(), b"trusted bytes");
+                                "directory sync"
+                            }
+                            AdoptOperation::Protect { .. } => "protect",
+                            AdoptOperation::Restore { .. } => panic!("download must not restore"),
+                        };
+                        if step == failed_step {
+                            return Err(io::Error::other(failed_step));
+                        }
+                        apply_adopt_operation(operation)?;
+                        if step == "file sync" {
+                            file_synced = true;
+                        }
+                        Ok(())
+                    },
+                )
+                .unwrap_err();
+
+            assert!(error.to_string().contains(failed_step));
+            if failed_step == "directory sync" {
+                assert!(
+                    error
+                        .to_string()
+                        .contains("complete cache object published")
+                );
+                assert_eq!(std::fs::read(&destination).unwrap(), b"trusted bytes");
+                assert_eq!(
+                    std::fs::metadata(&destination)
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o222,
+                    0
+                );
+                assert!(store.verified(hash, &Cancel::new()).unwrap().is_some());
+            } else {
+                assert!(!destination.exists());
+                assert_eq!(std::fs::read(&source).unwrap(), b"trusted bytes");
+                store
+                    .accept_trusted_download(&source, hash, &Cancel::new())
+                    .unwrap();
+                assert_eq!(std::fs::read(&destination).unwrap(), b"trusted bytes");
+            }
+        }
     }
 
     #[test]

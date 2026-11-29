@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.0.11
+
+### Bug Fixes
+
+- Reject non-regular cache objects before trusting them, preserving move-import
+  sources when a read-only directory occupies the expected object path and
+  avoiding permission changes through cache-object symlinks.
+- Sync downloaded files and their destination directory before reporting a
+  successful default pull, without adding a second hash pass.
+
 ## v2.0.10
 
 ### Documentation

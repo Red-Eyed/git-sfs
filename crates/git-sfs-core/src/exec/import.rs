@@ -1277,6 +1277,55 @@ mod tests {
     }
 
     #[test]
+    fn move_import_rejects_a_read_only_cache_directory_without_consuming_source() {
+        use crate::ports::Store as _;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let f = fixture();
+        let src = f.external.join("photo.bin");
+        let content = b"only source bytes";
+        std::fs::write(&src, content).unwrap();
+        let cancel = Cancel::new();
+        let hash = hash_file(&src, &cancel).unwrap();
+        let store = FsStore::new(f.cache.clone());
+        let object = store.object_path(hash);
+        std::fs::create_dir_all(&object).unwrap();
+        std::fs::set_permissions(&object, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let error = import(
+            &store,
+            &f.repo,
+            &f.external,
+            Utf8Path::new("photo.bin"),
+            Utf8Path::new("dest.bin"),
+            opts(true, false),
+            &cancel,
+        )
+        .unwrap_err();
+
+        assert!(
+            matches!(*error.error, ImportError::Store { source: StoreError::Io { source, .. }, .. }
+            if source.kind() == std::io::ErrorKind::InvalidData)
+        );
+        assert_eq!(std::fs::read(&src).unwrap(), content);
+        assert!(!f.repo.join("dest.bin").exists());
+        std::fs::set_permissions(&object, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir(&object).unwrap();
+        import(
+            &store,
+            &f.repo,
+            &f.external,
+            Utf8Path::new("photo.bin"),
+            Utf8Path::new("dest.bin"),
+            opts(true, false),
+            &cancel,
+        )
+        .unwrap();
+        assert!(!src.exists());
+        assert_eq!(std::fs::read(f.repo.join("dest.bin")).unwrap(), content);
+    }
+
+    #[test]
     fn a_directory_source_merges_its_contents_directly_into_an_existing_destination() {
         let f = fixture();
         std::fs::create_dir_all(f.external.join("data/nested")).unwrap();
